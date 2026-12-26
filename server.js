@@ -14,7 +14,7 @@ const SYMBOLS = (process.env.SYMBOLS || 'BTCUSDT,ETHUSDT,SOLUSDT').toUpperCase()
 const BACKFILL_DAYS = +(process.env.BACKFILL_DAYS ?? 7);
 const ORIGINS = (process.env.ALLOW_ORIGIN || '*').split(',').map(x => x.trim().replace(/\/$/, '')).filter(Boolean);   // comma list; '*' = any site
 const corsOf = req => ORIGINS.includes('*') ? '*' : (ORIGINS.includes(String(req.headers.origin || '').replace(/\/$/, '')) ? req.headers.origin : ORIGINS[0]);
-const T0 = Date.now(), VERSION = '11.3';
+const T0 = Date.now(), VERSION = '12.0';
 const ROWS = Object.assign({ BTCUSDT: .5, ETHUSDT: .05, SOLUSDT: .01, BNBUSDT: .05, XRPUSDT: .0001, DOGEUSDT: .00001, PAXGUSDT: .1 },
   process.env.ROWS ? JSON.parse(process.env.ROWS) : {});
 const HLS = (process.env.HL_SYMBOLS ?? 'xyz:GOLD,xyz:XYZ100,xyz:SILVER,xyz:EUR,xyz:JPY').split(',').map(s => s.trim()).filter(Boolean);   // Hyperliquid HIP-3 markets (gold, Nasdaq, silver...)
@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS alerts(id TEXT, chat TEXT, sym TEXT, type TEXT, val R
 CREATE TABLE IF NOT EXISTS bigs(sym TEXT, t INTEGER, m INTEGER, p REAL, q REAL, usd REAL, tl INTEGER, PRIMARY KEY(sym,t,m)) WITHOUT ROWID;`);
 const depth = require('./depth')({ dbFile: path.join(path.dirname(DB_FILE), 'depth.db'), symbols: SYMBOLS, log, step: +process.env.DEPTH_STEP || 5, days: +process.env.DEPTH_DAYS || 7,
   fetchSnap: async sym => { let err; for (const h of REST) { try { const r = await fetch(`${h}/api/v3/depth?symbol=${sym}&limit=5000`, { signal: AbortSignal.timeout(10000) }); if (r.ok) return await r.json(); err = new Error('HTTP ' + r.status); } catch (e) { err = e; } } throw err; } });
+let gate = null;   // created after the helpers below exist
 const BIG_MIN = +(process.env.BIG_MIN_USD ?? 20000);      // store every sweep-merged trade worth at least this
 const qBigPut = db.prepare('INSERT OR REPLACE INTO bigs VALUES(?,?,?,?,?,?,?)');
 const qBigRange = db.prepare('SELECT t,m,p,q,usd,tl FROM bigs WHERE sym=? AND t>=? AND t<? AND usd>=? ORDER BY usd DESC LIMIT ?');
@@ -327,11 +328,13 @@ async function tgPoll() {
   for (;;) {
     try {
       const j = await (await fetch(`https://api.telegram.org/bot${TG}/getUpdates?timeout=25&offset=${off}`)).json();
-      for (const u of j.result || []) { off = u.update_id + 1; const c = u.message && u.message.chat; if (c) tgSend(String(c.id), `XEROVANT chat code:\n${c.id}\n\nOpen the app, go to Alerts, Push tab and paste this code. Price, level, whale, time, candle-close and delta alerts will then reach you here even when the app is closed.`); }
+      for (const u of j.result || []) { off = u.update_id + 1; const c = u.message && u.message.chat; const gr = c && gate.command(String(c.id), u.message.text || ''); if (gr) { tgSend(String(c.id), gr); continue; } if (c) tgSend(String(c.id), `XEROVANT chat code:\n${c.id}\n\nOpen the app, go to Alerts, Push tab and paste this code. Price, level, whale, time, candle-close and delta alerts will then reach you here even when the app is closed.`); }
     } catch (e) { await sleep(5000); }
   }
 }
-const rc = new Map();                  // response cache for closed-history requests
+const rc = new Map();
+const REQ_AUTH = process.env.REQUIRE_AUTH !== 'off', PROTECTED = /^\/api\/(fp|bigs|depth|alerts|push\/sub|push\/off|push\/test|tg\/test)$/;
+gate = require('./auth')({ db, log, googleId: process.env.GOOGLE_CLIENT_ID, secret: process.env.GATE_SECRET || process.env.AUTH_SECRET, admin: process.env.ADMIN_CHAT, origins: ORIGINS, appFile: path.join(__dirname, 'private', 'app.html'), cors: req => corsOf(req), tgSend: (c, t) => tgSend(c, t), jwksUrl: process.env.GOOGLE_JWKS_URL });   // accounts + app delivery
 function readBody(req, cb) { let b = ''; req.on('data', d => { b += d; if (b.length > 65536) req.destroy(); }); req.on('end', () => { try { cb(JSON.parse(b || '{}')); } catch { cb(null); } }); }
 function send(req, res, code, obj, ttl) {
   const body = Buffer.from(JSON.stringify(obj));
@@ -374,13 +377,14 @@ function backupDb() {
 if (process.env.BACKUP !== 'off') { setTimeout(backupDb, 60000); setInterval(backupDb, 6 * 3600 * 1000); }
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
-  if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': corsOf(req), 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' }); return res.end(); }
+  if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': corsOf(req), 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '86400' }); return res.end(); }
   if (rateHit(req, u.pathname)) return send(req, res, 429, { error: 'too many requests' });
   if (u.pathname === '/health') {
     const now = Date.now(), lastAge = {}; for (const s of ALL) { const L = live[s]; lastAge[s] = L && L.agg && L.agg.at ? Math.round((now - L.agg.at) / 1000) : null; }
     let dbMB = null; try { dbMB = +(fs.statSync(DB_FILE).size / 1048576).toFixed(1); } catch {}
-    return send(req, res, 200, { ok: true, version: VERSION, uptimeSec: Math.round((now - T0) / 1000), lastTradeAgeSec: lastAge, dbMB, alerts: [...AL.values()].reduce((a, l) => a + l.length, 0), telegram: !!TG, push: qPsN.get().c, memMB: Math.round(process.memoryUsage().rss / 1048576), errors: ERRN });
+    return send(req, res, 200, { ok: true, version: VERSION, uptimeSec: Math.round((now - T0) / 1000), lastTradeAgeSec: lastAge, dbMB, alerts: [...AL.values()].reduce((a, l) => a + l.length, 0), telegram: !!TG, auth: gate.status(), push: qPsN.get().c, memMB: Math.round(process.memoryUsage().rss / 1048576), errors: ERRN });
   }
+  if (REQ_AUTH && PROTECTED.test(u.pathname) && !gate.userOf(req)) return send(req, res, 401, { error: 'Sign in to use this feature', auth: true });   // before the response cache
   if (req.method === 'GET' && (u.pathname === '/api/fp' || u.pathname === '/api/bigs')) { const c = rc.get(req.url); if (c && c.exp > Date.now() && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { res.writeHead(200, c.h); return res.end(c.z); } }
   if (u.pathname === '/api/tg') return send(req, res, 200, { enabled: !!TG, bot: tgUser, push: true });
   if (u.pathname === '/api/push/key') return send(req, res, 200, { key: VAPID.pub });
@@ -423,6 +427,7 @@ const server = http.createServer((req, res) => {
     const rows = qBigRange.all(sym, from, to, min, 30000).map(r => [r.t, r.m, r.p, r.q, r.usd, r.tl]).sort((a, b) => a[0] - b[0]);
     return send(req, res, 200, { symbol: sym, from, to, min, b: rows }, to < Date.now() - 180000 ? 300 : 0);
   }
+  if (gate.handle(req, res, u, (code, obj) => send(req, res, code, obj))) return;
   if (u.pathname === '/api/depth/status') return send(req, res, 200, depth.status());
   if (u.pathname === '/api/depth') {
     const sym = symOf(u.searchParams.get('symbol'));

@@ -43,3 +43,62 @@ HYPERLIQUID (gold, Nasdaq, silver) - added in v8
   HL_SYMBOLS   xyz:GOLD,xyz:XYZ100,xyz:SILVER    Hyperliquid markets to record 24/7 (free, no key)
   Hyperliquid has no tick history, so the collector records it live; history starts the day you deploy this version.
   After redeploying, /api/status lists xyz:GOLD etc. with minutes growing.
+
+BIG_MIN_USD (default 20000): minimum USD size of a sweep stored in the whale history (/api/bigs). Old days re-backfill once after this update.
+
+PUSH ALERTS (Telegram)
+1. In Telegram, message @BotFather, send /newbot, copy the token.
+2. fly secrets set TG_TOKEN=<token>   (then the app redeploys)
+3. In the app: Alerts > Push. Message your bot, it replies with a chat code, paste it, Save & sync.
+Price and whale alerts are then checked on every trade on the server and sent to Telegram, app open or not.
+Limits: 50 alerts per chat, 60 messages per hour per chat.
+
+---- v11.1 hardening ----
+* ALLOW_ORIGIN: comma-separated list of sites allowed to call the API.
+  Set it to your Netlify site:  fly secrets set ALLOW_ORIGIN=https://YOUR-SITE.netlify.app
+  (default is * = any site, so set it before you invite other users)
+* Rate limit: 240 GET and 40 POST requests per minute per IP.
+* /health now returns version, uptime, seconds since last trade per symbol, database size, memory, error count.
+* A copy of the database is written to /data once a day (backup-YYYY-MM-DD.db, newest 3 kept). Turn off with BACKUP=off.
+* fly.toml already mounts the volume at /data, so history survives redeploys.
+
+--- v11.2: phone notifications (Web Push) ---
+Alerts can now ring on the phone (system notification sound + vibration) even when XEROVANT is closed.
+- Nothing to configure. The collector makes its own VAPID key on first start and keeps it in vapid.json next to the database (on the /data volume), so keep that volume.
+- In the app: Alerts > Push > "Turn on phone notifications". No Telegram needed. Telegram keeps working beside it.
+- Optional: fly secrets set VAPID_SUB=mailto:you@example.com
+- iPhone: add XEROVANT to the Home Screen first (iOS 16.4+), then turn it on from there.
+- Only real push services (Google, Mozilla, Apple, Microsoft) are accepted as device endpoints.
+
+--- v11.3: DEPTH RECORDER (liquidity heatmap) ---
+The collector now keeps a real local order book for every symbol in SYMBOLS (Binance diff stream + REST snapshot)
+and saves a compact snapshot every 5 seconds into depth.db (same /data volume). About 7 MB per symbol per day.
+  DEPTH=off         turn it off
+  DEPTH_DAYS=7      how many days to keep
+  DEPTH_STEP=5      seconds between snapshots
+Endpoints: /api/depth/status (what is recorded), /api/depth?symbol=BTCUSDT&from=&to=&step=
+The heatmap in the chart only shows data that was actually recorded. Nothing is simulated.
+Check recording: open https://xerovant-collector.fly.dev/api/depth/status  ("live": true and "rows" growing).
+
+--- v11.4: ACCESS GATE (paused) ---
+
+=== v12: ACCOUNTS, PROTECTION, APP DELIVERY ===
+The terminal now lives ONLY on this server (private/app.html, built into the image) and is served from /api/app.
+The Netlify site holds just the landing page, the sign-in page (app.html) and the legal pages.
+That means every terminal update needs the collector redeployed (push to GitHub main).
+
+Needed on GitHub main: Dockerfile, server.js, depth.js, auth.js, package.json, fly.toml, README.txt and the private/ folder (private/app.html).
+Delete gate.js from the repo (no longer used).
+
+Fly secrets (set once):
+  fly secrets set ALLOW_ORIGIN=https://YOUR-SITE.netlify.app -a xerovant-collector     (strongly recommended: only your site may call the API from a browser)
+  fly secrets set GOOGLE_CLIENT_ID=xxxx.apps.googleusercontent.com -a xerovant-collector   (enables Continue with Google; this is the PUBLIC client id, never the client secret)
+  fly secrets set AUTH_SECRET=<20+ random characters> -a xerovant-collector                (signs the licence watermark)
+  fly secrets set ADMIN_CHAT=<your telegram chat id> -a xerovant-collector                 (optional: new-signup alerts + /users command in the bot)
+Email verification and password reset (optional but recommended): create a free Brevo or Resend account, verify a sender address, then
+  fly secrets set BREVO_API_KEY=... MAIL_FROM=you@yourdomain.com -a xerovant-collector     (or RESEND_API_KEY=...)
+Without a mail key, sign-ups are accepted without email verification and password reset is unavailable.
+REQUIRE_AUTH=off turns the sign-in requirement for /api/fp, /api/bigs, /api/depth and alerts off (default: on).
+
+What needs an account: footprint history, big trades, depth heatmap, alerts and push. Guests get the live exchange charts only and nothing is saved.
+Saved per account: layouts, drawings, settings, watchlists, paper trading (one JSON blob, max ~700 KB).
