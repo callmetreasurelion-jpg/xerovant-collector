@@ -117,3 +117,5 @@ Enable Identity on your Netlify site (Site configuration > Identity > Enable). T
   IDENTITY_URL=https://YOUR-SITE.netlify.app/.netlify/identity
 (optional) IDENTITY_GOOGLE=on once Google is enabled as an external provider in the Identity settings.
 No other keys are needed. Do not also set the SUPABASE_* values.
+
+AUTH_PROVIDERS=google,github   (which sign-in buttons to show in Netlify Identity / Supabase mode; enable each provider in Netlify/Supabase first)

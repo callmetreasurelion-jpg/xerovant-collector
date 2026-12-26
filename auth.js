@@ -55,6 +55,7 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
   const SB_URL = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, ''), SB_KEY = String(process.env.SUPABASE_ANON_KEY || '').trim(), SB_SVC = String(process.env.SUPABASE_SERVICE_KEY || '').trim();
   const NF_URL = String(process.env.IDENTITY_URL || '').trim().replace(/\/+$/, '');   // Netlify Identity: https://YOURSITE.netlify.app/.netlify/identity
   const GT = NF_URL || (SB_URL ? SB_URL + '/auth/v1' : ''), sbMode = !!(NF_URL || (SB_URL && SB_KEY)), sbGoogle = process.env.SUPABASE_GOOGLE === 'on' || process.env.IDENTITY_GOOGLE === 'on';
+  const PROV = new Set(String(process.env.AUTH_PROVIDERS || '').toLowerCase().split(/[\s,]+/).filter(x => /^(google|github|gitlab|bitbucket)$/.test(x))); if (sbGoogle) PROV.add('google');
   const sbCache = new Map(), qBySub = db.prepare('SELECT * FROM users WHERE gsub=?');
   async function sbUser(tok) {
     const h = sha(tok), now = Date.now(), c = sbCache.get(h); if (c && c.exp > now) return c.u;
@@ -127,7 +128,7 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
     if (p === '/api/app' && req.method === 'GET') { serveApp(req, res, u, json); return true; }
     if (!p.startsWith('/api/auth/') && p !== '/api/me/data') return false;
     const ip = ipOf(req);
-    if (p === '/api/auth/config' && req.method === 'GET') { json(200, sbMode ? { supabase: { base: GT, anon: SB_KEY, google: sbGoogle, netlify: !!NF_URL } } : { google: GID || null, email: true, verify: mailOn(), reset: mailOn() }); return true; }
+    if (p === '/api/auth/config' && req.method === 'GET') { json(200, sbMode ? { supabase: { base: GT, anon: SB_KEY, google: sbGoogle, providers: [...PROV], netlify: !!NF_URL } } : { google: GID || null, email: true, verify: mailOn(), reset: mailOn() }); return true; }
     if (p === '/api/auth/me' && req.method === 'GET') { const us = userOf(req); if (!us) json(401, { error: 'Not signed in' }); else json(200, { ok: true, user: pub(us) }); return true; }
     if (p === '/api/me/data') {
       const us = userOf(req); if (!us) { json(401, { error: 'Not signed in' }); return true; }
