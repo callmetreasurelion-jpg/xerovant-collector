@@ -31,8 +31,9 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
   }
   const normEmail = e => { e = String(e || '').trim().toLowerCase(); return e.length <= 254 && /^[^\s@<>()"',;:\\]+@[^\s@<>()"',;:\\]+\.[a-z]{2,}$/.test(e) ? e : null; };
   const ipOf = req => String(req.headers['fly-client-ip'] || req.socket.remoteAddress || '');
-  const bearer = req => { const m = /^Bearer\s+([A-Za-z0-9_-]{30,80})$/.exec(String(req.headers.authorization || '')); return m ? m[1] : null; };
+  const bearer = req => { const m = /^Bearer\s+([A-Za-z0-9._-]{20,4096})$/.exec(String(req.headers.authorization || '')); return m ? m[1] : null; };
   function userOf(req) {
+    if (sbMode) return req._u || null;
     const t = bearer(req); if (!t) return null; const h = sha(t), s = q.sGet.get(h), now = Date.now();
     if (!s || s.exp < now) { if (s) q.sDel.run(h); return null; }
     const u = q.uById.get(s.uid); if (!u) return null;
@@ -49,6 +50,27 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
     req.on('end', () => { if (dead) return; try { cb(JSON.parse(b || '{}')); } catch { cb(null, 400); } });
   }
   function originOk(req) { const og = String(req.headers.origin || '').replace(/\/$/, ''); return !og || !o.origins || o.origins.includes('*') || o.origins.includes(og); }
+
+  /* ---------- Supabase mode: Supabase Auth does sign-up / sign-in / emails / Google; we only verify its tokens ---------- */
+  const SB_URL = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, ''), SB_KEY = String(process.env.SUPABASE_ANON_KEY || '').trim(), SB_SVC = String(process.env.SUPABASE_SERVICE_KEY || '').trim();
+  const NF_URL = String(process.env.IDENTITY_URL || '').trim().replace(/\/+$/, '');   // Netlify Identity: https://YOURSITE.netlify.app/.netlify/identity
+  const GT = NF_URL || (SB_URL ? SB_URL + '/auth/v1' : ''), sbMode = !!(NF_URL || (SB_URL && SB_KEY)), sbGoogle = process.env.SUPABASE_GOOGLE === 'on' || process.env.IDENTITY_GOOGLE === 'on';
+  const sbCache = new Map(), qBySub = db.prepare('SELECT * FROM users WHERE gsub=?');
+  async function sbUser(tok) {
+    const h = sha(tok), now = Date.now(), c = sbCache.get(h); if (c && c.exp > now) return c.u;
+    let u = null;
+    try {
+      const r = await fetch(GT + '/user', { headers: Object.assign(SB_KEY ? { apikey: SB_KEY } : {}, { Authorization: 'Bearer ' + tok }), signal: AbortSignal.timeout(8000) });
+      if (r.ok) { const j = await r.json(), email = normEmail(j.email); if (email && j.id && (j.email_confirmed_at || j.confirmed_at)) {
+        const name = String((j.user_metadata && (j.user_metadata.name || j.user_metadata.full_name)) || '').slice(0, 80); let row = qBySub.get(String(j.id)) || q.uByEmail.get(email);
+        if (!row) { const t = Date.now(), x = q.uNew.run(email, null, String(j.id), 1, name, t, t); row = q.uById.get(Number(x.lastInsertRowid)); notifyNew(email, 'supabase'); }
+        else { if (row.gsub !== String(j.id)) db.prepare('UPDATE users SET gsub=? WHERE id=?').run(String(j.id), row.id); q.uLast.run(now, row.id); row = q.uById.get(row.id); }
+        u = row; } }
+      else if (r.status !== 401 && r.status !== 403) throw new Error('supabase ' + r.status);
+    } catch (e) { log('auth: supabase check failed', e.message); return c ? c.u : null; }
+    if (sbCache.size > 2000) sbCache.clear(); sbCache.set(h, { u, exp: now + (u ? 60e3 : 10e3) }); return u;
+  }
+  async function prime(req) { if (!sbMode || req._u !== undefined) return; const t = bearer(req); req._u = t ? await sbUser(t) : null; }
   /* ---------- email (optional) ---------- */
   const BREVO = process.env.BREVO_API_KEY || '', RESEND = process.env.RESEND_API_KEY || '', FROM = process.env.MAIL_FROM || '', FROM_NAME = process.env.MAIL_NAME || 'XEROVANT';
   const mailOn = () => !!(FROM && (BREVO || RESEND || o.mailer));
@@ -105,7 +127,7 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
     if (p === '/api/app' && req.method === 'GET') { serveApp(req, res, u, json); return true; }
     if (!p.startsWith('/api/auth/') && p !== '/api/me/data') return false;
     const ip = ipOf(req);
-    if (p === '/api/auth/config' && req.method === 'GET') { json(200, { google: GID || null, email: true, verify: mailOn(), reset: mailOn() }); return true; }
+    if (p === '/api/auth/config' && req.method === 'GET') { json(200, sbMode ? { supabase: { base: GT, anon: SB_KEY, google: sbGoogle, netlify: !!NF_URL } } : { google: GID || null, email: true, verify: mailOn(), reset: mailOn() }); return true; }
     if (p === '/api/auth/me' && req.method === 'GET') { const us = userOf(req); if (!us) json(401, { error: 'Not signed in' }); else json(200, { ok: true, user: pub(us) }); return true; }
     if (p === '/api/me/data') {
       const us = userOf(req); if (!us) { json(401, { error: 'Not signed in' }); return true; }
@@ -123,6 +145,7 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
       json(405, { error: 'method' }); return true;
     }
     if (req.method !== 'POST') { json(405, { error: 'method' }); return true; }
+    if (sbMode && p !== '/api/auth/delete' && p !== '/api/auth/logout') { json(404, { error: 'not found' }); return true; }
     if (!originOk(req)) { json(403, { error: 'Not allowed from this site' }); return true; }
     if (p === '/api/auth/logout') { const t = bearer(req); if (t) q.sDel.run(sha(t)); json(200, { ok: true }); return true; }
     body(req, 4096, async (b, err) => {
@@ -179,6 +202,8 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
         }
         if (p === '/api/auth/delete') {
           const us = userOf(req); if (!us) return json(401, { error: 'Not signed in' });
+          if (sbMode) { let full = false; if (SB_SVC && SB_URL && !NF_URL && us.gsub) { try { const r = await fetch(SB_URL + '/auth/v1/admin/users/' + encodeURIComponent(us.gsub), { method: 'DELETE', headers: { apikey: SB_SVC, Authorization: 'Bearer ' + SB_SVC }, signal: AbortSignal.timeout(8000) }); full = r.ok; } catch {} }
+            q.sDelU.run(us.id); q.dDel.run(us.id); q.uDel.run(us.id); sbCache.clear(); return json(200, { ok: true, full }); }
           if (us.pw && !(await checkPw(String(b.password || ''), us.pw))) return json(401, { error: 'Wrong password.' });
           q.sDelU.run(us.id); q.dDel.run(us.id); q.cDel.run(us.email, 'verify'); q.cDel.run(us.email, 'reset'); q.uDel.run(us.id); return json(200, { ok: true });
         }
@@ -192,5 +217,5 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
     return `XEROVANT users: ${q.uN.get().c} total, ${q.uN24.get(Date.now() - 864e5).c} in the last 24h.\nSign-in: email${GID ? ' + Google' : ''}. Email verification: ${mailOn() ? 'on' : 'OFF'}.`;
   }
   setInterval(() => { try { q.sGc.run(Date.now()); } catch {} }, 3600e3).unref();
-  return { handle, command, userOf, status: () => ({ google: !!GID, mail: mailOn(), app: !!html, users: q.uN.get().c }) };
+  return { handle, command, userOf, prime, status: () => ({ supabase: sbMode, google: !!GID, mail: mailOn(), app: !!html, users: q.uN.get().c }) };
 };

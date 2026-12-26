@@ -375,9 +375,9 @@ function backupDb() {
   } catch (e) { ERRN++; log('backup failed', e.message); }
 }
 if (process.env.BACKUP !== 'off') { setTimeout(backupDb, 60000); setInterval(backupDb, 6 * 3600 * 1000); }
-const server = http.createServer((req, res) => {
+const handler = (req, res) => {
   const u = new URL(req.url, 'http://x');
-  if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': corsOf(req), 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '86400' }); return res.end(); }
+  if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': corsOf(req), 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS', 'Access-Control-Max-Age': '86400' }); return res.end(); }
   if (rateHit(req, u.pathname)) return send(req, res, 429, { error: 'too many requests' });
   if (u.pathname === '/health') {
     const now = Date.now(), lastAge = {}; for (const s of ALL) { const L = live[s]; lastAge[s] = L && L.agg && L.agg.at ? Math.round((now - L.agg.at) / 1000) : null; }
@@ -439,7 +439,8 @@ const server = http.createServer((req, res) => {
     return send(req, res, 200, { symbol: sym, from, to, step: q.step, bk: q.bk, n: depth.N, qk: depth.QK, qb: depth.QB, rows: q.rows }, 0);
   }
   send(req, res, 404, { error: 'not found' });
-});
+};
+const server = http.createServer((req, res) => { gate.prime(req).then(() => handler(req, res), () => handler(req, res)); });   // Supabase tokens are checked before routing
 
 /* ---------- boot ---------- */
 async function main() {

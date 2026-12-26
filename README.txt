@@ -102,3 +102,18 @@ REQUIRE_AUTH=off turns the sign-in requirement for /api/fp, /api/bigs, /api/dept
 
 What needs an account: footprint history, big trades, depth heatmap, alerts and push. Guests get the live exchange charts only and nothing is saved.
 Saved per account: layouts, drawings, settings, watchlists, paper trading (one JSON blob, max ~700 KB).
+
+=== OPTIONAL: SUPABASE AUTH (replaces the built-in email/Google login) ===
+Create a Supabase project, then set these Fly secrets:
+  SUPABASE_URL=https://xxxx.supabase.co            (Project Settings > API > Project URL)
+  SUPABASE_ANON_KEY=...                            (the public "anon" key; never the service_role key)
+  SUPABASE_GOOGLE=on                               (only after Google is enabled in Supabase > Authentication > Providers)
+  SUPABASE_SERVICE_KEY=...                         (optional: lets "Delete my account" also remove the Supabase login. Keep it secret.)
+When SUPABASE_URL and SUPABASE_ANON_KEY are set the sign-in page uses Supabase and the collector verifies each Supabase token.
+Without them the built-in login keeps working. In Supabase set Site URL and Redirect URLs to your Netlify address, and set up custom SMTP (Resend/Brevo) for real email volume.
+
+=== OPTIONAL: NETLIFY IDENTITY INSTEAD OF SUPABASE ===
+Enable Identity on your Netlify site (Site configuration > Identity > Enable). Then set this Fly secret:
+  IDENTITY_URL=https://YOUR-SITE.netlify.app/.netlify/identity
+(optional) IDENTITY_GOOGLE=on once Google is enabled as an external provider in the Identity settings.
+No other keys are needed. Do not also set the SUPABASE_* values.
