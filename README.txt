@@ -134,3 +134,5 @@ v13 notes
 - Telegram (from ADMIN_CHAT): /pro email_or_username [days]  /free email_or_username  /code NAME 20% [maxUses]  /code NAME 7d  /codes  /delcode NAME  /users  /reply chatId text
 - Billing secrets (Fly secrets only): PLANS=on, CHECKOUT_MONTHLY, CHECKOUT_YEARLY, CHECKOUT_MONTHS (may contain {months}, {email}), BILLING_PORTAL, PAY_SECRET (webhook signing secret), PRICE_MONTH, PRICE_YEAR.
 - Payment webhook URL: https://xerovant-collector.fly.dev/api/pay/webhook
+
+- v13.1: paid-plan locking is ON by default (set PLANS=off to disable). First start resets every account except the admin to Free (runs once).

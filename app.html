@@ -677,9 +677,9 @@ function startHL(gen){
  const coin=cfg.sym;S.rest='HL';liveBuf=[];histDone=false;
  setStatus('wait',S.hadLive?'Reconnecting…':'Connecting…');
  let opened=false,sock;
- try{sock=new WebSocket(HLWS)}catch(e){if(S.hadLive)setTimeout(()=>{if(gen===feedGen)startHL(gen)},1500);else{S.rest=null;startDemo(gen)}return}
+ try{sock=new WebSocket(HLWS)}catch(e){if(S.hadLive)setTimeout(()=>{if(gen===feedGen)startHL(gen)},1500);else{S.rest=null;setStatus('wait','Hyperliquid unreachable \u00b7 retrying\u2026');setTimeout(()=>{if(gen===feedGen)startHL(gen)},3000)}return}
  hlWs=sock;ws=sock;
- const fail=()=>{if(opened||gen!==feedGen)return;try{sock.close()}catch(e){}if(S.hadLive)setTimeout(()=>{if(gen===feedGen)startHL(gen)},1500);else{S.rest=null;startDemo(gen)}};
+ const fail=()=>{if(opened||gen!==feedGen)return;try{sock.close()}catch(e){}if(S.hadLive)setTimeout(()=>{if(gen===feedGen)startHL(gen)},1500);else{S.rest=null;setStatus('wait','Hyperliquid unreachable \u00b7 retrying\u2026');setTimeout(()=>{if(gen===feedGen)startHL(gen)},3000)}};
  const to=setTimeout(fail,S.hadLive?8000:6000);
  sock.onopen=()=>{
   opened=true;clearTimeout(to);lastMsg=Date.now();S.feed='live';setStatus('live','LIVE · Hyperliquid');
@@ -917,9 +917,10 @@ async function dvBars(sym,gran,count,end){
 }
 const dvBar=r=>({t:r.t,o:r.o,h:r.h,l:r.l,c:r.c,v:0,buy:0,sell:0,lv:new Map(),fp:false,mins:0});
 function dvStop(){dvLive=null;clearInterval(dvWatch);try{if(dvWS&&dvWS.readyState===1)dvWS.send(JSON.stringify({forget_all:'ticks'}))}catch(e){}}
-function startDV(gen){
- const sym=dvSym(cfg.sym);S.rest='DV';liveBuf=[];histDone=false;setStatus('wait','Connecting…');dvStop();
- dvHistory(gen,sym).then(ok=>{if(gen!==feedGen)return;if(!ok){S.rest=null;startDemo(gen);return}S.feed='live';S.hadLive=true;lastMsg=Date.now();dvState='';dvTicks(gen,sym)}).catch(e=>{console.warn('dv',e);if(gen===feedGen){S.rest=null;startDemo(gen)}});
+function startDV(gen,n){
+ n=n||0;const sym=dvSym(cfg.sym);S.rest='DV';liveBuf=[];histDone=false;setStatus('wait',n?'Deriv unreachable \u00b7 retrying\u2026':'Connecting\u2026');dvStop();
+ const again=()=>{if(gen!==feedGen)return;try{dvWS&&dvWS.close()}catch(e){}dvWS=null;dvConnP=null;setStatus('wait','Deriv unreachable \u00b7 retrying\u2026');setTimeout(()=>{if(gen===feedGen)startDV(gen,n+1)},Math.min(15000,2000+n*2500))};
+ dvHistory(gen,sym).then(ok=>{if(gen!==feedGen)return;if(!ok){again();return}S.feed='live';S.hadLive=true;lastMsg=Date.now();dvState='';dvTicks(gen,sym)}).catch(e=>{console.warn('dv',e);again()});
 }
 async function dvHistory(gen,sym){
  const now=Date.now();resetData();
@@ -3843,15 +3844,17 @@ setInterval(()=>{
 }
 /* ---- time zone + colours + strategy panel setting (v13) ---- */
 {const C=(k,l,d)=>FD[k]={t:'col',k,l,d};
- FD.tz={t:'sel',k:'tz',l:'Time zone (all times on the chart)',o:[['device','My device time zone'],...[-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14].map(h=>[String(h),'UTC'+(h<0?'\u2212':'+')+Math.abs(h)+(h===2?' \u00b7 South Africa (default)':h===0?' \u00b7 London winter':h===1?' \u00b7 Central Europe':h===8?' \u00b7 Singapore / Perth':h===-5?' \u00b7 New York winter':'')])]};
+ const TZC={"-12": "Baker Island", "-11": "Pago Pago", "-10": "Honolulu", "-9": "Anchorage", "-8": "Los Angeles", "-7": "Denver", "-6": "Chicago / Mexico City", "-5": "New York", "-4": "Caracas / Halifax", "-3": "Sao Paulo / Buenos Aires", "-2": "South Georgia", "-1": "Azores", "0": "London / Lisbon / Accra", "1": "Paris / Berlin / Lagos", "2": "Johannesburg / Cairo / Athens", "3": "Nairobi / Istanbul / Riyadh", "4": "Dubai", "5": "Karachi", "6": "Dhaka", "7": "Bangkok / Jakarta", "8": "Singapore / Hong Kong / Perth", "9": "Tokyo / Seoul", "10": "Sydney / Brisbane", "11": "Solomon Islands", "12": "Auckland / Fiji", "13": "Tonga", "14": "Kiritimati"};
+ FD.tz={t:'sel',k:'tz',l:'Time zone (all times on the chart)',o:[['device','My device time zone'],...Object.keys(TZC).map(Number).sort((a,b)=>a-b).map(h=>[String(h),'(UTC'+(h<0?'\u2212':'+')+Math.abs(h)+') '+TZC[h]])]};
  C('cBg','Chart background','#04060c');C('cGrid','Grid lines','#7f95d1');C('cAx','Axis text','#8e9ab2');C('cCh','Crosshair','#c8dcff');
  C('cUpB','Candle body \u00b7 up','#19f0c8');C('cDnB','Candle body \u00b7 down','#ff3d8b');C('cUpBd','Candle border \u00b7 up','#19f0c8');C('cDnBd','Candle border \u00b7 down','#ff3d8b');C('cUpW','Wick \u00b7 up','#19f0c8');C('cDnW','Wick \u00b7 down','#ff3d8b');
  C('cVU','Volume \u00b7 buy','#19f0c8');C('cVD','Volume \u00b7 sell','#ff3d8b');C('cLast','Price line and tag','#19f0c8');
  FD.cReset={t:'chk',k:'cReset',l:'Reset every colour above to default'};
- TABS2.chart.push('#Time','tz','#Colours (like TradingView)','cBg','cGrid','cAx','cCh','cUpB','cDnB','cUpBd','cDnBd','cUpW','cDnW','cVU','cVD','cLast','cReset');
- TABS2.chart.push('#Strategies','stInfo');
+ CH_BASE.unshift('#Time zone','tz');CH_BASE.push('#Colours (like TradingView)','cBg','cGrid','cAx','cCh','cUpB','cDnB','cUpBd','cDnBd','cUpW','cDnW','cVU','cVD','cLast','cReset');
+ CH_BASE.push('#Strategies','stInfo');
  const COLK=['cBg','cGrid','cAx','cCh','cUpB','cDnB','cUpBd','cDnBd','cUpW','cDnW','cVU','cVD','cLast'];
  /* upC / dnC (theme) stay the base; the above override single parts */
+ document.addEventListener('click',e=>{const sp=e.target.closest&&e.target.closest('#sbar span');if(sp&&/UTC[+\u2212-]/.test(sp.textContent)){dtab='chart';openDrawer()}});
  const _sc=setCfg;setCfg=function(k,v){
   if(k==='cReset'){COLK.forEach(x=>{cfg[x]=''});save();paintBg();S.dirty=true;renderDrawer();return}
   _sc.apply(this,arguments);if(k==='cBg'||k==='tz')paintBg()};
@@ -3859,7 +3862,10 @@ setInterval(()=>{
  function paintBg(){const b=cfg.cBg||'#04060c';document.documentElement.style.setProperty('--bg',b);document.body.style.background=b;const w=document.getElementById('cw');if(w)w.style.background=cfg.cBg?b:''}
  paintBg();
 }
-try{if(localStorage.getItem('xv_test')){window.XT=window.XT||{};Object.assign(window.XT,{setCfg:(k,v)=>setCfg(k,v),zd,TZN,hm,S,cfg:()=>cfg})}}catch(e){}
+try{if(localStorage.getItem('xv_test')){window.XT=window.XT||{};Object.assign(window.XT,{switchSym:s=>switchSym(s),setCfg:(k,v)=>setCfg(k,v),zd,TZN,hm,S,cfg:()=>cfg})}}catch(e){}
+/* resume / back online: a Deriv or Hyperliquid pair that went quiet while the app was in the background is reconnected */
+{const wake=()=>{try{if((isDV(cfg.sym)||isHL(cfg.sym))&&Date.now()-lastMsg>45000)startFeed()}catch(e){}};
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()});window.addEventListener('online',wake)}
 
 /* ---------------- drawings, tools, zoom ---------------- */
 const COL='#8ab4ff',drKey=()=>'xv_dr_'+cfg.sym;

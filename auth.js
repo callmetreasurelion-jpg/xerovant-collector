@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS sessions(h TEXT PRIMARY KEY, uid INTEGER, exp INTEGER
 CREATE TABLE IF NOT EXISTS udata(uid INTEGER PRIMARY KEY, d TEXT, rev INTEGER, upd INTEGER);
 CREATE TABLE IF NOT EXISTS codes(email TEXT, kind TEXT, h TEXT, exp INTEGER, tries INTEGER, PRIMARY KEY(email,kind)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
-  for (const c of ['plan TEXT', 'plan_until INTEGER', 'uname TEXT', 'portal TEXT', 'pay_note TEXT']) { try { db.exec('ALTER TABLE users ADD COLUMN ' + c); } catch {} }
+  for (const c of ['plan TEXT', 'plan_until INTEGER', 'uname TEXT', 'portal TEXT', 'pay_note TEXT', 'uname_n INTEGER DEFAULT 0']) { try { db.exec('ALTER TABLE users ADD COLUMN ' + c); } catch {} }
   try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_uname ON users(uname COLLATE NOCASE)'); } catch {}
   const RESERVED = new Set(['admin', 'administrator', 'root', 'support', 'xerovant', 'staff', 'moderator', 'system', 'help', 'owner', 'official', 'null', 'undefined']);
   const unameErr = n => !/^[A-Za-z0-9_]{3,20}$/.test(n) ? 'Username must be 3 to 20 letters, numbers or underscores.' : RESERVED.has(n.toLowerCase()) ? 'That username is not available.' : null;
@@ -22,9 +22,11 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
     if (email && l.includes(String(email).split('@')[0].toLowerCase()) && String(email).split('@')[0].length >= 4) return 'Password must not contain your email name.';
     if (un && un.length >= 3 && l.includes(String(un).toLowerCase())) return 'Password must not contain your username.';
     if (/(.)\1{3,}/.test(pw)) return 'Avoid repeating the same character.'; return null; };
-  const PLANS = process.env.PLANS === 'on', ADMINS = new Set(['theerealhunter@gmail.com'].concat(String(process.env.ADMIN_EMAILS || '').toLowerCase().split(/[\s,]+/).filter(Boolean))), UPGRADE = String(process.env.UPGRADE_URL || '').trim();
+  const PLANS = process.env.PLANS !== 'off', ADMINS = new Set(['theerealhunter@gmail.com'].concat(String(process.env.ADMIN_EMAILS || '').toLowerCase().split(/[\s,]+/).filter(Boolean))), UPGRADE = String(process.env.UPGRADE_URL || '').trim();
   db.exec('CREATE TABLE IF NOT EXISTS promos(code TEXT PRIMARY KEY, kind TEXT, val INTEGER, max INTEGER, used INTEGER DEFAULT 0, exp INTEGER)');
   db.exec('CREATE TABLE IF NOT EXISTS redeemed(code TEXT, uid INTEGER, t INTEGER, PRIMARY KEY(code,uid))');
+  db.exec('CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)');
+  try { if (!db.prepare("SELECT 1 FROM meta WHERE k='plans_reset_v13'").get()) { db.prepare("UPDATE users SET plan=NULL, plan_until=0, pay_note=NULL WHERE email NOT IN ('theerealhunter@gmail.com')").run(); db.prepare("INSERT INTO meta VALUES('plans_reset_v13','1')").run(); } } catch (e) { log && log('plans reset failed ' + e.message); }
   const planOf = u => !PLANS || !u ? (PLANS ? 'free' : 'pro') : (ADMINS.has(u.email) || (u.plan === 'pro' && (!u.plan_until || u.plan_until > Date.now()))) ? 'pro' : 'free';
   const q = {
     uByEmail: db.prepare('SELECT * FROM users WHERE email=?'), uById: db.prepare('SELECT * FROM users WHERE id=?'),
@@ -57,7 +59,7 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
     return u;
   }
   function newSession(uid) { const t = crypto.randomBytes(32).toString('base64url'), now = Date.now(); q.sNew.run(sha(t), uid, now + SESS_MS, now); return t; }
-  const pub = u => ({ id: u.id, email: u.email, name: u.name || '', google: !!u.gsub, password: !!u.pw, plan: planOf(u), until: u.plan_until || 0, username: u.uname || '', portal: u.portal || '', renew: u.pay_note || '' });
+  const pub = u => ({ id: u.id, email: u.email, name: u.name || '', google: !!u.gsub, password: !!u.pw, plan: planOf(u), until: u.plan_until || 0, username: u.uname || '', unameLeft: (u.uname_n || 0) >= 1 ? 0 : 1, portal: u.portal || '', renew: u.pay_note || '' });
   const hits = new Map();   // rate limits: key -> {n,t}
   function hit(key, max, ms) { const now = Date.now(); let r = hits.get(key); if (!r || now - r.t > ms) { r = { n: 0, t: now }; hits.set(key, r); } if (hits.size > 8000) for (const [k, v] of hits) if (now - v.t > 3600e3) hits.delete(k); return ++r.n > max; }
   const clear = key => hits.delete(key);
@@ -185,10 +187,21 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
     const p = u.pathname, json = (c, x) => jsonFn(c, x);
     if (p === '/api/app' && req.method === 'GET') { serveApp(req, res, u, json); return true; }
     if (p === '/api/pay/webhook' && req.method === 'POST') { payHook(req, json); return true; }
-    if (!p.startsWith('/api/auth/') && p !== '/api/me/data' && p !== '/api/me/username' && p !== '/api/me/profile' && p !== '/api/me/redeem') return false;
+    if (!p.startsWith('/api/auth/') && p !== '/api/me/data' && p !== '/api/me/username' && p !== '/api/me/profile' && p !== '/api/me/redeem' && p !== '/api/me/password') return false;
     const ip = ipOf(req);
     if (p === '/api/auth/config' && req.method === 'GET') { json(200, Object.assign(sbMode ? { supabase: { base: GT, anon: SB_KEY, google: sbGoogle, providers: [...PROV], netlify: !!NF_URL } } : { google: GID || null, email: true, verify: mailOn(), reset: mailOn() }, { plans: PLANS, upgrade: UPGRADE, username: true, pwMin: 10, billing: BILL })); return true; }
     if (p === '/api/auth/me' && req.method === 'GET') { const us = userOf(req); if (!us) json(401, { error: 'Not signed in' }); else json(200, { ok: true, user: pub(us) }); return true; }
+    if (p === '/api/me/password' && req.method === 'POST') {
+      const us = userOf(req); if (!us) { json(401, { error: 'Not signed in' }); return true; }
+      if (!originOk(req)) { json(403, { error: 'Not allowed from this site' }); return true; }
+      if (sbMode) { json(400, { error: 'Change your password with the sign-in provider (use Forgot password on the sign-in page).' }); return true; }
+      body(req, 1024, async (b, err) => {
+        if (!b) return json(err || 400, { error: 'Bad request' }); if (hit('pw' + us.id, 8, 3600e3)) return json(429, { error: 'Too many tries. Try later.' });
+        const full = q.uById.get(us.id); if (!full.pw || !(await checkPw(String(b.old || ''), full.pw))) return json(403, { error: 'Your current password is wrong.' });
+        const np = String(b.pw || ''), pe = pwErr(np, full.email, full.uname); if (pe) return json(400, { error: pe });
+        db.prepare('UPDATE users SET pw=? WHERE id=?').run(await hashPw(np), us.id); json(200, { ok: true });
+      }); return true;
+    }
     if (p === '/api/me/redeem' && req.method === 'POST') {
       const us = userOf(req); if (!us) { json(401, { error: 'Not signed in' }); return true; }
       if (!originOk(req)) { json(403, { error: 'Not allowed from this site' }); return true; }
@@ -217,10 +230,10 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
       const us = userOf(req); if (!us) { json(401, { error: 'Not signed in' }); return true; }
       if (!originOk(req)) { json(403, { error: 'Not allowed from this site' }); return true; }
       body(req, 1024, (b, err) => {
-        if (!b) return json(err || 400, { error: 'Bad request' }); if (us.uname) return json(409, { error: 'Your username is already set. Contact support to change it.' });
+        if (!b) return json(err || 400, { error: 'Bad request' }); if (us.uname && (us.uname_n || 0) >= 1) return json(409, { error: 'You already changed your username once. Contact support if you really need another change.' });
         if (hit('un' + us.id, 15, 3600e3)) return json(429, { error: 'Too many tries. Try later.' });
         const un = String(b.username || '').trim(), ue = unameErr(un); if (ue) return json(400, { error: ue });
-        try { const r = db.prepare('UPDATE users SET uname=? WHERE id=? AND (uname IS NULL OR uname=\'\') AND NOT EXISTS (SELECT 1 FROM users WHERE uname=? COLLATE NOCASE)').run(un, us.id, un);
+        try { const first = !us.uname; if (!first && un === us.uname) return json(400, { error: 'That is already your username.' }); const r = db.prepare('UPDATE users SET uname=?, uname_n=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM users WHERE uname=? COLLATE NOCASE AND id<>?)').run(un, first ? 0 : 1, us.id, un, us.id);
           if (!r.changes) return json(409, { error: 'That username is taken.' }); sbCache.clear(); json(200, { ok: true, user: pub(q.uById.get(us.id)) }); } catch (e) { json(409, { error: 'That username is taken.' }); }
       }); return true;
     }
@@ -322,7 +335,7 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
       return 'Message sent. We will reply here. For urgent things, email XEROVANTsite@proton.me';
     }
     const mr = t.match(/^\/reply\s+(-?\d{4,20})\s+([\s\S]+)$/i); if (mr) { try { o.tgSend(mr[1], 'XEROVANT support:\n' + mr[2].slice(0, 3000)); } catch { return 'Could not send.'; } return 'Reply sent to ' + mr[1] + '.'; }
-    if (/^\/help(?:@\w+)?\s*$/i.test(t)) return 'XEROVANT admin commands\n/pro <email|username> [days]  grant Pro (no days = no end)\n/free <email|username>  revoke Pro (also /revoke)\n/who <email|username>  show plan and expiry\n/code NAME 20% uses=50 exp=30  discount code\n/code NAME 7d unlimited  free-days code\n/codes  list codes\n/delcode NAME  cancel a code\n/users  stats\n/reply <chatId> text  answer a support message\n/id  your chat ID';
+    if (/^\/help(?:@\w+)?\s*$/i.test(t)) return 'XEROVANT admin commands\n/pro <email|username> [days]  grant Pro (no days = no end)\n/free <email|username>  revoke Pro (also /revoke)\n/extend <email|username> 30  add days to Pro\n/subs  active Pro subscribers and expiry dates\n/who <email|username>  show plan and expiry\n/code NAME 20% uses=50 exp=30  discount code\n/code NAME 7d unlimited  free-days code\n/gen 30  one-time secret code worth 30 Pro days (/gen 30 5 = five codes)\n/codes  list codes\n/delcode NAME  cancel a code\n/users  counts; /users pro|free|new|all lists\n/plans  plan summary and expiring soon\n/reply <chatId> text  answer a support message\n/id  your chat ID';
     const findU = x => { x = String(x || '').trim().replace(/^@/, ''); return x.includes('@') ? q.uByEmail.get(normEmail(x)) : db.prepare('SELECT * FROM users WHERE uname=? COLLATE NOCASE').get(x); };
     let m = t.match(/^\/pro\s+(\S+)(?:\s+(\d+))?\s*$/i);
     if (m) { const us = findU(m[1]); if (!us) return 'No account with that email or username. They must sign up first.'; const until = m[2] ? Date.now() + (+m[2]) * 864e5 : 0; db.prepare('UPDATE users SET plan=?, plan_until=?, pay_note=? WHERE id=?').run('pro', until, 'granted by admin', us.id); sbCache.clear(); return us.email + (us.uname ? ' (@' + us.uname + ')' : '') + ' is now Pro' + (m[2] ? ' for ' + m[2] + ' days' : ' (no end date)') + '.'; }
@@ -336,8 +349,29 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
     m = t.match(/^\/delcode\s+(\S+)\s*$/i); if (m) { db.prepare('DELETE FROM promos WHERE code=?').run(m[1].toUpperCase()); return 'Deleted ' + m[1].toUpperCase() + '.'; }
     m = t.match(/^\/(?:free|revoke)\s+(\S+)\s*$/i);
     if (m) { const us = findU(m[1]); if (!us) return 'No account with that email or username.'; db.prepare('UPDATE users SET plan=NULL, plan_until=0 WHERE id=?').run(us.id); sbCache.clear(); return us.email + ' is back on Free.'; }
-    if (!/^\/users\b/.test(t)) return null;
-    return `XEROVANT users: ${q.uN.get().c} total, ${q.uN24.get(Date.now() - 864e5).c} in the last 24h.\nSign-in: email${GID ? ' + Google' : ''}. Email verification: ${mailOn() ? 'on' : 'OFF'}.`;
+    m = t.match(/^\/gen(?:erate)?\s+(\d+)(?:\s+(\d+))?((?:\s+\S+)*)\s*$/i);
+    if (m) { const days = +m[1], n = Math.min(Math.max(+m[2] || 1, 1), 20); if (days < 1 || days > 3650) return 'Days must be 1-3650.'; let ex = 0; const em = m[3] && m[3].match(/exp(?:ires?)?=(\d+)/i); if (em) ex = Date.now() + (+em[1]) * 864e5;
+      const AL = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', mk = () => { const b = crypto.randomBytes(12); let s = ''; for (let k = 0; k < 12; k++) s += AL[b[k] % AL.length]; return 'XV-' + s.slice(0, 4) + '-' + s.slice(4, 8) + '-' + s.slice(8); }, out = [];
+      for (let k = 0; k < n; k++) { const c = mk(); db.prepare('INSERT OR REPLACE INTO promos(code,kind,val,max,used,exp) VALUES(?,?,?,?,0,?)').run(c, 'days', days, 1, ex); out.push(c); }
+      return n + ' one-time code' + (n > 1 ? 's' : '') + ', each gives ' + days + ' days of Pro' + (ex ? ', valid until ' + new Date(ex).toISOString().slice(0, 10) : ', no expiry') + '. Send one to each person; they enter it under Plan & billing in the app:\n' + out.join('\n'); }
+    const row = u => (u.uname ? '@' + u.uname : '(no username)') + ' \u00b7 ' + u.email + ' \u00b7 ' + planOf(u) + (planOf(u) === 'pro' && u.plan_until ? ' until ' + new Date(u.plan_until).toISOString().slice(0, 10) : '');
+    m = t.match(/^\/users(?:@\w+)?(?:\s+(all|pro|free|new))?(?:\s+(\d+))?\s*$/i);
+    if (m) { const all = db.prepare('SELECT * FROM users ORDER BY id DESC').all(), pro = all.filter(u => planOf(u) === 'pro'), mode = (m[1] || '').toLowerCase();
+      const head = 'XEROVANT users: ' + all.length + ' total \u00b7 ' + pro.length + ' Pro \u00b7 ' + (all.length - pro.length) + ' Free \u00b7 ' + all.filter(u => u.created > Date.now() - 864e5).length + ' new in 24h.' + (PLANS ? '' : '\nNote: PLANS is off, so everyone currently counts as Pro.');
+      if (!mode) return head + '\nSee lists: /users pro, /users free, /users new, /users all\nSign-in: email' + (GID ? ' + Google' : '') + '. Email verification: ' + (mailOn() ? 'on' : 'OFF') + '.';
+      const L = mode === 'pro' ? pro : mode === 'free' ? all.filter(u => planOf(u) !== 'pro') : mode === 'new' ? all.filter(u => u.created > Date.now() - 7 * 864e5) : all; const pg = Math.max(1, +m[2] || 1), sl = L.slice((pg - 1) * 25, pg * 25);
+      return head + '\n\n' + mode.toUpperCase() + ' page ' + pg + ' of ' + Math.max(1, Math.ceil(L.length / 25)) + ' (' + L.length + ' people):\n' + (sl.map(row).join('\n') || 'nobody') + (L.length > pg * 25 ? '\n\nNext page: /users ' + mode + ' ' + (pg + 1) : ''); }
+    m = t.match(/^\/subs(?:@\w+)?(?:\s+(\d+))?\s*$/i);
+    if (m) { const now = Date.now(), L = db.prepare('SELECT * FROM users').all().filter(u => planOf(u) === 'pro').sort((a, b) => (a.plan_until || 9e15) - (b.plan_until || 9e15)), pg = Math.max(1, +m[1] || 1), sl = L.slice((pg - 1) * 25, pg * 25);
+      const fmt = u => (u.uname ? '@' + u.uname : '(no username)') + ' \u00b7 ' + u.email + ' \u00b7 ' + (ADMINS.has(u.email) ? 'admin (never expires)' : u.plan_until ? 'expires ' + new Date(u.plan_until).toISOString().slice(0, 10) + ' (' + Math.max(0, Math.ceil((u.plan_until - now) / 864e5)) + ' days left)' : 'no end date');
+      return 'ACTIVE PRO SUBSCRIBERS: ' + L.length + ' (soonest to expire first)\n\n' + (sl.map(fmt).join('\n') || 'nobody yet') + (L.length > pg * 25 ? '\n\nNext page: /subs ' + (pg + 1) : '') + '\n\nRevoke: /free name   Add days: /extend name 30'; }
+    m = t.match(/^\/extend\s+(\S+)\s+(\d+)\s*$/i);
+    if (m) { const us = findU(m[1]); if (!us) return 'No account with that email or username.'; const d = +m[2]; if (d < 1 || d > 3650) return 'Days must be 1-3650.'; if (ADMINS.has(us.email)) return 'That is an admin account. It never expires.';
+      if (planOf(us) === 'pro' && !us.plan_until) return 'That person has Pro with no end date. Set one with /pro name days.'; const base = planOf(us) === 'pro' ? us.plan_until : Date.now(), end = base + d * 864e5;
+      db.prepare('UPDATE users SET plan=?, plan_until=?, pay_note=? WHERE id=?').run('pro', end, 'extended by admin', us.id); sbCache.clear(); return (us.uname ? '@' + us.uname : us.email) + ' now has Pro until ' + new Date(end).toISOString().slice(0, 10) + ' (+' + d + ' days).'; }
+    if (/^\/plans?(?:@\w+)?\s*$/i.test(t)) { const all = db.prepare('SELECT * FROM users').all(), now = Date.now(), pro = all.filter(u => planOf(u) === 'pro'), adm = pro.filter(u => ADMINS.has(u.email)), lim = pro.filter(u => !ADMINS.has(u.email) && u.plan_until), open = pro.filter(u => !ADMINS.has(u.email) && !u.plan_until), soon = lim.filter(u => u.plan_until < now + 7 * 864e5).sort((a, b) => a.plan_until - b.plan_until), pm = db.prepare('SELECT * FROM promos').all();
+      return 'PLANS (' + (PLANS ? 'gating ON' : 'gating OFF: everyone is Pro') + ')\nFree: ' + (all.length - pro.length) + '\nPro total: ' + pro.length + '\n  admins: ' + adm.length + '\n  with end date: ' + lim.length + '\n  no end date: ' + open.length + '\nExpiring in 7 days: ' + (soon.length ? '\n' + soon.map(row).join('\n') : 'none') + '\nCodes: ' + pm.length + ' (' + pm.filter(c => c.max && c.used >= c.max).length + ' fully used, ' + pm.filter(c => !(c.max && c.used >= c.max) && !(c.exp && c.exp < now)).length + ' still usable)\nPrices: $' + BILL.price + '/month, $' + BILL.year + '/year.'; }
+    return null;
   }
   setInterval(() => { try { q.sGc.run(Date.now()); } catch {} }, 3600e3).unref();
   return { handle, command, userOf, prime, isPro: u => planOf(u) === 'pro', plansOn: PLANS, status: () => ({ supabase: sbMode, google: !!GID, mail: mailOn(), app: !!html, users: q.uN.get().c }) };
