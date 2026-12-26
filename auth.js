@@ -312,6 +312,7 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
   }
   function command(chat, text) {
     const t = String(text || '').trim();
+    if (/^\/id(?:@\w+)?\s*$/i.test(t)) return 'Your Telegram chat ID is: ' + chat + (o.admin && chat === String(o.admin) ? '\nYou are the XEROVANT admin. Commands: /pro, /free, /code, /codes, /delcode, /users' : '');
     if (chat !== String(o.admin || '')) {
       const m0 = t.match(/^\/(?:support|chat)(?:@\w+)?\s*([\s\S]*)$/i); if (!m0) return null;
       if (!o.admin) return 'Live chat is not set up yet. Email XEROVANTsite@proton.me';
