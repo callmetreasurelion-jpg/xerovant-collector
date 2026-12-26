@@ -119,3 +119,18 @@ Enable Identity on your Netlify site (Site configuration > Identity > Enable). T
 No other keys are needed. Do not also set the SUPABASE_* values.
 
 AUTH_PROVIDERS=google,github   (which sign-in buttons to show in Netlify Identity / Supabase mode; enable each provider in Netlify/Supabase first)
+
+=== PLANS (Free / Pro $12) ===
+Off by default (everyone gets everything). Turn on with the Fly secret PLANS=on.
+When on: Free accounts get candle charts and basic indicators. Pro unlocks footprint and TPO charts, order-flow indicators, heatmap,
+strategies, custom timeframes and split layouts. The collector also refuses /api/fp, /api/bigs and /api/depth (HTTP 402) for Free accounts.
+Make yourself Pro: set ADMIN_EMAILS=you@email.com (comma list; always Pro). Make a customer Pro by hand: in your Telegram bot (ADMIN_CHAT) send
+  /pro their@email.com        (no end date)      /pro their@email.com 30   (30 days)      /free their@email.com
+UPGRADE_URL=https://...  (your checkout page; the Upgrade button opens it). Automatic payments are not connected yet.
+
+
+v13 notes
+- Admin: theerealhunter@gmail.com is always Pro (built in). More via ADMIN_EMAILS.
+- Telegram (from ADMIN_CHAT): /pro email_or_username [days]  /free email_or_username  /code NAME 20% [maxUses]  /code NAME 7d  /codes  /delcode NAME  /users  /reply chatId text
+- Billing secrets (Fly secrets only): PLANS=on, CHECKOUT_MONTHLY, CHECKOUT_YEARLY, CHECKOUT_MONTHS (may contain {months}, {email}), BILLING_PORTAL, PAY_SECRET (webhook signing secret), PRICE_MONTH, PRICE_YEAR.
+- Payment webhook URL: https://xerovant-collector.fly.dev/api/pay/webhook

@@ -328,7 +328,7 @@ async function tgPoll() {
   for (;;) {
     try {
       const j = await (await fetch(`https://api.telegram.org/bot${TG}/getUpdates?timeout=25&offset=${off}`)).json();
-      for (const u of j.result || []) { off = u.update_id + 1; const c = u.message && u.message.chat; const gr = c && gate.command(String(c.id), u.message.text || ''); if (gr) { tgSend(String(c.id), gr); continue; } if (c) tgSend(String(c.id), `XEROVANT chat code:\n${c.id}\n\nOpen the app, go to Alerts, Push tab and paste this code. Price, level, whale, time, candle-close and delta alerts will then reach you here even when the app is closed.`); }
+      for (const u of j.result || []) { off = u.update_id + 1; const c = u.message && u.message.chat; const gr = c && gate.command(String(c.id), u.message.text || ''); if (gr) { tgSend(String(c.id), gr); continue; } if (c) tgSend(String(c.id), `XEROVANT chat code:\n${c.id}\n\nOpen the app, go to Alerts, Push tab and paste this code. Price, level, whale, time, candle-close and delta alerts will then reach you here even when the app is closed.\n\nNeed help? Send /support and your message, for example:\n/support I need help with my account`); }
     } catch (e) { await sleep(5000); }
   }
 }
@@ -385,6 +385,7 @@ const handler = (req, res) => {
     return send(req, res, 200, { ok: true, version: VERSION, uptimeSec: Math.round((now - T0) / 1000), lastTradeAgeSec: lastAge, dbMB, alerts: [...AL.values()].reduce((a, l) => a + l.length, 0), telegram: !!TG, auth: gate.status(), push: qPsN.get().c, memMB: Math.round(process.memoryUsage().rss / 1048576), errors: ERRN });
   }
   if (REQ_AUTH && PROTECTED.test(u.pathname) && !gate.userOf(req)) return send(req, res, 401, { error: 'Sign in to use this feature', auth: true });   // before the response cache
+  if (REQ_AUTH && gate.plansOn && /^\/api\/(fp|bigs|depth)$/.test(u.pathname) && !gate.isPro(gate.userOf(req))) return send(req, res, 402, { error: 'Pro plan required', pro: true });
   if (req.method === 'GET' && (u.pathname === '/api/fp' || u.pathname === '/api/bigs')) { const c = rc.get(req.url); if (c && c.exp > Date.now() && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { res.writeHead(200, c.h); return res.end(c.z); } }
   if (u.pathname === '/api/tg') return send(req, res, 200, { enabled: !!TG, bot: tgUser, push: true });
   if (u.pathname === '/api/push/key') return send(req, res, 200, { key: VAPID.pub });
