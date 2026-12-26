@@ -87,7 +87,7 @@ The terminal now lives ONLY on this server (private/app.html, built into the ima
 The Netlify site holds just the landing page, the sign-in page (app.html) and the legal pages.
 That means every terminal update needs the collector redeployed (push to GitHub main).
 
-Needed on GitHub main: Dockerfile, server.js, depth.js, auth.js, package.json, fly.toml, README.txt and the private/ folder (private/app.html).
+Needed on GitHub main: Dockerfile, server.js, depth.js, auth.js, package.json, fly.toml, README.txt and app.html (the terminal).
 Delete gate.js from the repo (no longer used).
 
 Fly secrets (set once):
