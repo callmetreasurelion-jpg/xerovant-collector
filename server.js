@@ -239,13 +239,21 @@ const AL = new Map();                  // sym -> [{id,chat,type,val,dir,side,onc
 const sent = new Map();                // chat -> [timestamps] (rate limit)
 try { db.exec('ALTER TABLE alerts ADD COLUMN x TEXT'); } catch (e) { /* column exists */ }
 const qAlDel = db.prepare('DELETE FROM alerts WHERE chat=?'), qAlPut = db.prepare('INSERT OR REPLACE INTO alerts(id,chat,sym,type,val,dir,side,once,name,created,x) VALUES(?,?,?,?,?,?,?,?,?,?,?)'), qAlOff = db.prepare('DELETE FROM alerts WHERE chat=? AND id=?');
-function alLoad() { AL.clear(); for (const r of db.prepare('SELECT * FROM alerts').all()) { if (!AL.has(r.sym)) AL.set(r.sym, []); let x = {}; try { x = JSON.parse(r.x || '{}'); } catch {} AL.get(r.sym).push({ ...r, ...x, px: null, last: 0 }); } }
+function alLoad() { const keep = new Map(); for (const [sy, l] of AL) for (const a of l) keep.set(a.chat + '|' + a.id + '|' + sy, a); AL.clear(); for (const r of db.prepare('SELECT * FROM alerts').all()) { if (!AL.has(r.sym)) AL.set(r.sym, []); let x = {}; try { x = JSON.parse(r.x || '{}'); } catch {} const o = keep.get(r.chat + '|' + r.id + '|' + r.sym); AL.get(r.sym).push({ ...r, ...x, px: o ? o.px : null, last: o ? o.last : 0, bt: o ? o.bt : undefined, day: o ? o.day : undefined }); } }
 async function tgSend(chat, text) {
   if (!TG || /^\d{15}$/.test(chat)) return false;   // 15-digit codes are phone-notification devices, not Telegram chats
   const now = Date.now(), l = (sent.get(chat) || []).filter(t => now - t < 3600000);
   if (l.length >= 60) return false; l.push(now); sent.set(chat, l);
-  try { const r = await fetch(`https://api.telegram.org/bot${TG}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }) }); return r.ok; }
-  catch (e) { log('tg', e.message); return false; }
+  for (let k = 0; k < 4; k++) {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${TG}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }), signal: AbortSignal.timeout(10000) });
+      if (r.ok) return true;
+      if (r.status === 429) { let w = 3; try { w = ((await r.json()).parameters || {}).retry_after || 3; } catch {} await new Promise(z => setTimeout(z, Math.min(w, 15) * 1000)); continue; }
+      if (r.status >= 400 && r.status < 500) { log('tg', 'send refused ' + r.status); return false; }
+    } catch (e) { log('tg', e.message); }
+    await new Promise(z => setTimeout(z, 1500 * (k + 1)));
+  }
+  return false;
 }
 
 /* ---------- Web Push: phone notifications with sound + vibration, even when the app is closed ----------
@@ -278,9 +286,10 @@ async function pushNotify(chat, title, body) {
     catch (e) { log('push', e.message); }
   }
 }
-function alertOut(a, msg) { tgSend(a.chat, (a.name ? a.name + '\n' : '') + msg + '\nXEROVANT'); const [t, ...r] = msg.split('\n'); pushNotify(a.chat, (a.name ? a.name + ' · ' : '') + t, r.join(' ')); }
+const tzTxt = a => { const z = a.tz == null || a.tz === '' ? 2 : +a.tz, d = new Date(Date.now() + z * 36e5); return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0') + ' (UTC' + (z < 0 ? '-' : '+') + Math.abs(z) + ')'; };
+function alertOut(a, msg) { tgSend(a.chat, (a.name ? a.name + '\n' : '') + msg + '\n\u{1F551} ' + tzTxt(a) + ' \u00b7 XEROVANT'); const [t, ...r] = msg.split('\n'); pushNotify(a.chat, (a.name ? a.name + ' · ' : '') + t, r.join(' ')); }
 const fmt = (p) => p >= 100 ? p.toFixed(2) : p >= 1 ? p.toFixed(4) : p.toPrecision(5);
-const nm = s => s.replace(/^xyz:/, '').replace(/USDT$/, '');
+const nm = s => s.replace(/^(xyz|dv|bq):/, '').replace(/^frx/, '').replace(/USDT$/, '');
 function alertTrade(sym, p, q, sell) {
   const l = AL.get(sym); if (!l || !l.length) return; const now = Date.now();
   for (let i = l.length - 1; i >= 0; i--) {
@@ -322,15 +331,86 @@ function alClock() {
   }
 }
 setInterval(alClock, 15000);
-async function tgPoll() {
-  if (!TG) return; let off = 0;
-  try { const m = await (await fetch(`https://api.telegram.org/bot${TG}/getMe`)).json(); tgUser = m.result && m.result.username || ''; } catch {}
-  for (;;) {
-    try {
-      const j = await (await fetch(`https://api.telegram.org/bot${TG}/getUpdates?timeout=25&offset=${off}`)).json();
-      for (const u of j.result || []) { off = u.update_id + 1; const c = u.message && u.message.chat; const gr = c && gate.command(String(c.id), u.message.text || ''); if (gr) { tgSend(String(c.id), gr); continue; } if (c) tgSend(String(c.id), `XEROVANT chat code:\n${c.id}\n\nOpen the app, go to Alerts, Push tab and paste this code. Price, level, whale, time, candle-close and delta alerts will then reach you here even when the app is closed.\n\nNeed help? Send /support and your message, for example:\n/support I need help with my account`); }
-    } catch (e) { await sleep(5000); }
+
+/* ---------- Deriv + Biquote price alerts, server side (work with the app closed) ----------
+   Only the symbols that have an active price alert are watched. A closed market sends no ticks, so nothing can fire falsely at the weekend;
+   when it reopens (Monday) the feeds resume on their own, a real gap through your level still alerts. */
+const EXT_RE = /^(dv|bq):[A-Za-z0-9_.\-]{2,24}$/i;
+const extOf = q => { q = String(q || ''); return EXT_RE.test(q) ? q.slice(0, 3).toLowerCase() + q.slice(3) : null; };
+const extSyms = k => { const o = []; for (const [s, l] of AL) if (s.startsWith(k + ':') && l.some(a => a.type === 'px')) o.push(s.slice(3)); return o.slice(0, 30); };
+const DVU = ['wss://api.derivws.com/trading/v1/options/ws/public', 'wss://ws.derivws.com/websockets/v3?app_id=1089'];
+let dvWs = null, dvUi = 0, dvOpening = false, dvLastMsg = 0; const dvSubbed = new Set();
+function dvOpen() {
+  if (dvWs || dvOpening || typeof WebSocket === 'undefined') return; dvOpening = true; let ws;
+  try { ws = new WebSocket(process.env.DERIV_WS || DVU[dvUi % DVU.length]); } catch (e) { dvOpening = false; dvUi++; return; }
+  ws.onopen = () => { dvOpening = false; dvWs = ws; dvSubbed.clear(); dvLastMsg = Date.now(); log('deriv alerts feed up'); extSync(); };
+  ws.onmessage = ev => { dvLastMsg = Date.now(); let m; try { m = JSON.parse(ev.data); } catch { return; } if (m.tick && m.tick.symbol) { const p = +m.tick.quote; if (p > 0) alertTrade('dv:' + m.tick.symbol, p, 1, false); } };
+  ws.onerror = () => {};
+  ws.onclose = () => { if (dvWs === ws) dvWs = null; dvOpening = false; dvSubbed.clear(); dvUi++; };
+}
+function extSync() {
+  const want = extSyms('dv');
+  if (!want.length) { if (dvWs) { try { dvWs.close(); } catch {} dvWs = null; dvSubbed.clear(); } }
+  else if (!dvWs) dvOpen();
+  else if (dvWs.readyState === 1) {
+    if (Date.now() - dvLastMsg > 90000) { try { dvWs.close(); } catch {} dvWs = null; dvSubbed.clear(); dvUi++; }   // silent socket (not even a pong): rebuild it
+    else {
+      try { dvWs.send(JSON.stringify({ ping: 1 })); for (const s of want) if (!dvSubbed.has(s)) { dvWs.send(JSON.stringify({ ticks: s, subscribe: 1 })); dvSubbed.add(s); } } catch {}
+    }
   }
+}
+let bqBusy = false;
+async function bqTick() {
+  if (bqBusy) return; const list = extSyms('bq'); if (!list.length) return; bqBusy = true;
+  try {
+    for (const s of list.slice(0, 20)) {
+      try {
+        const r = await fetch((process.env.BIQUOTE || 'https://biquote.io') + '/api/' + encodeURIComponent(s), { signal: AbortSignal.timeout(6000) }); if (!r.ok) continue;
+        const j = await r.json(); if (j.marketState === 'closed') continue;
+        const bid = +j.bid, ask = +j.ask, p = +j.mid || ((bid + ask) / 2); if (p > 0) alertTrade('bq:' + s, p, 1, false);
+      } catch {}
+    }
+  } finally { bqBusy = false; }
+}
+if (!process.env.NO_EXT) { setInterval(extSync, 10000); setInterval(bqTick, 3000); }
+function alCmd(chat, text) {
+  const t = String(text || '').trim(); if (!/^\/(alerts?|alertoff|alertsclear)\b/i.test(t)) return null;
+  const mine = []; for (const [sy, l] of AL) for (const a of l) if (a.chat === chat) mine.push({ a, sy }); mine.sort((x, y) => String(x.a.id).localeCompare(String(y.a.id)));
+  const desc = ({ a, sy }, n) => n + '. ' + nm(sy) + ' \u00b7 ' + (a.name || ({ px: 'price ' + (a.dir === 'up' ? 'above ' : a.dir === 'dn' ? 'below ' : 'cross ') + fmt(a.val), whale: 'whale \u2265 ' + a.val, delta: 'bar delta ' + a.val + ' ' + (a.tf || ''), close: (a.tf || '') + ' candle close', time: (a.label || 'time') + ' ' + a.hhmm + ' UTC', lvl: 'level ' + (LVN[a.lv] || a.lv) })[a.type] || a.type) + (a.once ? ' (once)' : ' (repeats)');
+  let m = t.match(/^\/alertoff\s+(\d+)\s*$/i);
+  if (m) { const x = mine[+m[1] - 1]; if (!x) return 'No alert with that number. Send /alerts to see the list.'; const l = AL.get(x.sy), k = l.indexOf(x.a); if (k >= 0) l.splice(k, 1); qAlOff.run(chat, x.a.id); return 'Alert removed: ' + desc(x, m[1]) + '\n(If you still have it in the app it comes back the next time the app syncs.)'; }
+  if (/^\/alertsclear\s*$/i.test(t)) { qAlDel.run(chat); alLoad(); return mine.length + ' alert(s) removed from the server. They stay in the app until you delete them there.'; }
+  return mine.length ? 'Your server alerts (' + mine.length + '), active even when the app is closed:\n' + mine.slice(0, 40).map((x, i) => desc(x, i + 1)).join('\n') + '\n\nRemove one: /alertoff 2\nRemove all: /alertsclear' : 'No server alerts yet. Create alerts in the app (Alerts, then Push tab) and they appear here.';
+}
+let tgBeat = Date.now(), tgGen = 0;
+function tgHandle(u) {
+  const c = u.message && u.message.chat; if (!c) return; const id = String(c.id), tx = u.message.text || '';
+  try {
+    const ar = alCmd(id, tx); if (ar) return tgSend(id, ar);
+    const gr = gate.command(id, tx); if (gr) return tgSend(id, gr);
+  } catch (e) { log('tg cmd', e.message); return tgSend(id, 'Something went wrong, please try again in a moment.'); }
+  tgSend(id, `XEROVANT chat code:\n${id}\n\nOpen the app, go to Alerts, Push tab and paste this code. Price, level, whale, time, candle-close and delta alerts will then reach you here even when the app is closed.\n\nSee your alerts: /alerts\nNeed help? Send /support and your message, for example:\n/support I need help with my account`);
+}
+/* long polling that can not get stuck: every request has a time limit, a webhook is cleared, errors back off and retry, a watchdog restarts a silent loop */
+async function tgLoop(gen) {
+  let off = 0, bad = 0;
+  try { await fetch(`https://api.telegram.org/bot${TG}/deleteWebhook`, { signal: AbortSignal.timeout(10000) }); } catch {}
+  try { const m = await (await fetch(`https://api.telegram.org/bot${TG}/getMe`, { signal: AbortSignal.timeout(10000) })).json(); tgUser = m.result && m.result.username || ''; } catch {}
+  while (gen === tgGen) {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${TG}/getUpdates?timeout=20&offset=${off}&allowed_updates=%5B%22message%22%5D`, { signal: AbortSignal.timeout(35000) });
+      const j = await r.json(); tgBeat = Date.now();
+      if (!j.ok) { bad++; log('tg getUpdates', r.status, j.description || ''); if (r.status === 409) { try { await fetch(`https://api.telegram.org/bot${TG}/deleteWebhook`, { signal: AbortSignal.timeout(10000) }); } catch {} } await sleep(Math.min(30000, 1000 * bad)); continue; }
+      bad = 0;
+      for (const u of j.result || []) { off = u.update_id + 1; try { tgHandle(u); } catch (e) { log('tg handle', e.message); } }
+    } catch (e) { tgBeat = Date.now(); bad++; if (bad < 4 || bad % 20 === 0) log('tg poll', e.message); await sleep(Math.min(15000, 500 * bad)); }
+  }
+}
+function tgPoll() {
+  if (!TG) return Promise.resolve();
+  const start = () => { tgGen++; tgLoop(tgGen).catch(e => log('tgloop', e.message)); };
+  start(); setInterval(() => { if (Date.now() - tgBeat > 90000) { log('tg watchdog: restarting the Telegram loop'); tgBeat = Date.now(); start(); } }, 30000);
+  return Promise.resolve();
 }
 const rc = new Map();
 const REQ_AUTH = process.env.REQUIRE_AUTH !== 'off', PROTECTED = /^\/api\/(fp|bigs|depth|alerts|push\/sub|push\/off|push\/test|tg\/test)$/;
@@ -403,8 +483,8 @@ const handler = (req, res) => {
     if (!b || !/^-?\d{4,20}$/.test(String(b.chat || '')) || !Array.isArray(b.alerts)) return send(req, res, 400, { error: 'bad request' });
     const chat = String(b.chat); qAlDel.run(chat); let n = 0, skipped = 0;
     for (const a of b.alerts.slice(0, 50)) {
-      const sym = symOf(a.sym); if (!sym || !a.active || !['px', 'whale', 'time', 'close', 'delta', 'lvl'].includes(a.type) || (['px', 'whale', 'delta'].includes(a.type) && !(+a.val > 0)) || (a.type === 'lvl' && !LVN[a.lv]) || (a.type === 'time' && !/^\d\d:\d\d$/.test(String(a.hhmm || '')))) { skipped++; continue; }
-      qAlPut.run(String(a.id).slice(0, 40), chat, sym, a.type, +a.val || 0, a.dir || 'any', a.side || 'any', a.once === false ? 0 : 1, String(a.name || '').slice(0, 80), Date.now(), JSON.stringify({ hhmm: a.hhmm || '', label: String(a.label || '').slice(0, 40), tf: String(a.tf || '15m').slice(0, 4), lv: a.lv || '' })); n++;
+      const ex = extOf(a.sym), sym = ex ? (['px', 'time'].includes(a.type) ? ex : null) : symOf(a.sym); if (!sym || !a.active || !['px', 'whale', 'time', 'close', 'delta', 'lvl'].includes(a.type) || (['px', 'whale', 'delta'].includes(a.type) && !(+a.val > 0)) || (a.type === 'lvl' && !LVN[a.lv]) || (a.type === 'time' && !/^\d\d:\d\d$/.test(String(a.hhmm || '')))) { skipped++; continue; }
+      qAlPut.run(String(a.id).slice(0, 40), chat, sym, a.type, +a.val || 0, a.dir || 'any', a.side || 'any', a.once === false ? 0 : 1, String(a.name || '').slice(0, 80), Date.now(), JSON.stringify({ tz: isFinite(+b.tz) && b.tz !== null && b.tz !== '' ? +b.tz : 2, hhmm: a.hhmm || '', label: String(a.label || '').slice(0, 40), tf: String(a.tf || '15m').slice(0, 4), lv: a.lv || '' })); n++;
     }
     alLoad(); send(req, res, 200, { ok: true, n, skipped });
   });
@@ -457,4 +537,4 @@ async function main() {
   if (!process.env.NO_BACKFILL) { backfillAll().catch(e => log('backfill', e.message)); setInterval(() => backfillAll().catch(() => {}), 6 * 3600 * 1000); }
 }
 if (require.main === module) main();
-module.exports = { depth, Agg, zipEntry, parseCsv, fp, db, alertTrade, alLoad, AL, alClock, dayLevels, qAlPut };
+module.exports = { extSync, bqTick, extOf, depth, Agg, zipEntry, parseCsv, fp, db, alertTrade, alLoad, AL, alClock, dayLevels, qAlPut };
