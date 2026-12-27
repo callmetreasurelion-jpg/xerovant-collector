@@ -394,8 +394,10 @@ function tryHost(gen,i){
  sock.onerror=()=>{if(!opened)next()};
 }
 /* keep the feed alive: stale socket / app switch / sleeping tab -> reconnect + backfill, never fall back to demo once live */
+/* Deriv and Biquote look after their own connection (they know when a market is simply closed and quiet): the generic watchdog must never rebuild their chart */
+function ownKeepAlive(){try{if(isDV(cfg.sym))return !!(dvWS&&dvWS.readyState===1);if(isBQ(cfg.sym))return !!bqTimer}catch(e){}return false}
 function forceRecon(){
- if(!S.hadLive||S.feed==='demo')return;const g=feedGen;
+ if(!S.hadLive||S.feed==='demo'||ownKeepAlive())return;const g=feedGen;
  try{if(ws){ws.onclose=null;ws.onerror=null;ws.close()}}catch(e){}try{if(ws2)ws2.close()}catch(e){}
  setStatus('wait','Reconnecting…');lastMsg=Date.now();
  if(isBQ(cfg.sym))startBQ(g);else if(isDV(cfg.sym))startDV(g);else if(isHL(cfg.sym))startHL(g);else tryHost(g,0);
@@ -990,8 +992,10 @@ async function dvMon(list){
 /* coming back to the app (screen off, tab switch, network change): rebuild a dead Deriv connection straight away */
 function dvWake(){
  if(!isDV(cfg.sym)||document.hidden)return;
- const inf=dvInfo(cfg.sym)||{},dead=!dvWS||dvWS.readyState!==1||(inf.o!==0&&Date.now()-lastMsg>(inf.mk==='syn'?5000:30000));
- if(S.feed==='demo'||dead){try{dvStop();dvWS&&dvWS.close()}catch(e){}dvWS=null;dvConnP=null;startFeed()}
+ const inf=dvInfo(cfg.sym)||{},dead=!dvWS||dvWS.readyState!==1||(inf.mk==='syn'&&Date.now()-lastMsg>8000);
+ if(S.feed==='demo'){try{dvStop();dvWS&&dvWS.close()}catch(e){}dvWS=null;dvConnP=null;startFeed();return}
+ if(dead){/* reconnect and fill the gap, the chart itself stays exactly where you left it */
+  try{dvStop();dvWS&&dvWS.close()}catch(e){}dvWS=null;dvConnP=null;dvSoft(feedGen);dvRefresh(dvSym(cfg.sym)).catch(()=>{})}
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)setTimeout(dvWake,300)});
 addEventListener('online',()=>setTimeout(dvWake,500));addEventListener('pageshow',()=>setTimeout(dvWake,300));
@@ -1361,16 +1365,17 @@ function secMap(tf){const T=S.trades;if(_sc.tf!==tf||_sc.ref!==T||T.length<_sc.n
  for(let i=_sc.n;i<T.length;i++){const tr=T[i],key=Math.floor(tr.t/tf)*tf;let r=_sc.m.get(key);if(!r){r={t:key,o:tr.p,h:tr.p,l:tr.p,c:tr.p,v:0,buy:0,sell:0,lv:new Map()};_sc.m.set(key,r)}
   if(tr.p>r.h)r.h=tr.p;if(tr.p<r.l)r.l=tr.p;r.c=tr.p;r.v+=tr.q;if(tr.m)r.sell+=tr.q;else r.buy+=tr.q;const k=Math.floor(tr.p/S.row+1e-9);let a=r.lv.get(k);if(!a){a=[0,0];r.lv.set(k,a)}a[tr.m?0:1]+=tr.q}
  _sc.n=T.length;return _sc.m}
+const AC=new Map();
 function aggregate(){
- S.aggDirty=false;S.aggT=performance.now();
+ S.aggDirty=false;if(AC.size>6000)AC.clear();S.aggT=performance.now();
  const tf=TF[cfg.tf],per=tf/60000,off=TFOFF[cfg.tf]||0,ss=SS(),SRC=tf<60000?secMap(tf):S.mins,keys=[...SRC.keys()].sort((a,b)=>a-b),out=[],vw=[];
  let cur=null,sB=0,sS=0,cV=0,cP=0,cP2=0;
  for(const t of keys){
   const r=SRC.get(t),b0=cfg.tf==='1M'?mStart(t):Math.floor((t-off)/tf)*tf+off;
-  if(!cur||cur.t!==b0){cur={t:b0,o:r.o,h:r.h,l:r.l,c:r.c,v:0,buy:0,sell:0,lv:new Map(),fp:true,mins:0,md:[]};out.push(cur)}
+  if(!cur||cur.t!==b0){cur={t:b0,o:r.o,h:r.h,l:r.l,c:r.c,v:0,buy:0,sell:0,lv:r.lv||new Map(),sh:!!r.lv,fp:true,mins:0,md:[]};out.push(cur)}
   cur.mins++;cur.md.push(r.buy-r.sell);
   if(r.h>cur.h)cur.h=r.h;if(r.l<cur.l)cur.l=r.l;cur.c=r.c;cur.v+=r.v;cur.buy+=r.buy;cur.sell+=r.sell;
-  if(r.lv){for(const[k,a]of r.lv){const x=cur.lv.get(k);if(x){x[0]+=a[0];x[1]+=a[1]}else cur.lv.set(k,[a[0],a[1]])}}else cur.fp=false;
+  if(r.lv){if(!(cur.sh&&cur.lv===r.lv)){if(cur.sh){const c=new Map();for(const[k,a]of cur.lv)c.set(k,[a[0],a[1]]);cur.lv=c;cur.sh=false}for(const[k,a]of r.lv){const x=cur.lv.get(k);if(x){x[0]+=a[0];x[1]+=a[1]}else cur.lv.set(k,[a[0],a[1]])}}}else cur.fp=false;
   if(t>=ss&&r.v>0){sB+=r.buy;sS+=r.sell;const tp=(r.h+r.l+r.c)/3;cV+=r.v;cP+=tp*r.v;cP2+=tp*tp*r.v;const m=cP/cV;vw.push({t:t+60000,m,sd:Math.sqrt(Math.max(0,cP2/cV-m*m))})}
  }
  const H=S.hist[cfg.tf];let bars=out;
@@ -1393,7 +1398,9 @@ function aggregate(){
  for(const b of bars){
   b.fp=b.fp&&b.lv.size>0;b.delta=b.buy-b.sell;
   const ai=anchorIdx(b.t,ck);if(ai!==pa){run=0;pa=ai}b.cva=ai;b.cvdO=run;run+=b.delta;b.cvd=run;if(b.md&&b.md.length){let r=b.cvdO,hh=r,ll=r;for(const d of b.md){r+=d;if(r>hh)hh=r;if(r<ll)ll=r}b.cvdH=hh;b.cvdL=ll}else{b.cvdH=Math.max(b.cvdO,b.cvd);b.cvdL=Math.min(b.cvdO,b.cvd)}
-  if(b.fp)Object.assign(b,analyze(b.lv));
+  if(b.fp){/* finished bars do not change: reuse their footprint analysis instead of recomputing ~1000 of them 5x a second */
+   const ck2=cfg.tf+'|'+cfg.imbR+':'+b.t,sg=b.v+'|'+b.buy+'|'+b.lv.size+'|'+b.mins+'|'+b.h+'|'+b.l,hit=AC.get(ck2);
+   if(hit&&hit.sg===sg&&b!==bars[bars.length-1]&&b!==bars[bars.length-2])Object.assign(b,hit.r);else{const r=analyze(b.lv);Object.assign(b,r);AC.set(ck2,{sg,r})}}
  }
  S.bars=bars;S.vw=vw;const tv=sB+sS;S.sess={buy:sB,sell:sS,vol:tv,delta:sB-sS,vwap:vw.length?vw[vw.length-1].m:0};
  computeSR();if(cfg.mode==='tpo'){const _n=performance.now();if(!S.tpoT||_n-S.tpoT>900||S.tpoMode!=='tpo'){S.tpoT=_n;computeTPO()}}S.tpoMode=cfg.mode;try{sigScan()}catch(e){S.sigs=[];S.sigSt=null}S.dirty=true;
@@ -3876,9 +3883,9 @@ setInterval(()=>{
  function paintBg(){const b=cfg.cBg||'#04060c';document.documentElement.style.setProperty('--bg',b);document.body.style.background=b;const w=document.getElementById('cw');if(w)w.style.background=cfg.cBg?b:''}
  paintBg();
 }
-try{if(localStorage.getItem('xv_test')){window.XT=window.XT||{};Object.assign(window.XT,{tfPick:k=>tfPick(k),switchSym:s=>switchSym(s),setCfg:(k,v)=>setCfg(k,v),zd,TZN,hm,S,cfg:()=>cfg})}}catch(e){}
+try{if(localStorage.getItem('xv_test')){window.XT=window.XT||{};Object.assign(window.XT,{aggregate:()=>aggregate(),draw:()=>draw(),tfPick:k=>tfPick(k),switchSym:s=>switchSym(s),setCfg:(k,v)=>setCfg(k,v),zd,TZN,hm,S,cfg:()=>cfg})}}catch(e){}
 /* resume / back online: a Deriv or Hyperliquid pair that went quiet while the app was in the background is reconnected */
-{const wake=()=>{try{if((isDV(cfg.sym)||isHL(cfg.sym))&&Date.now()-lastMsg>45000)startFeed()}catch(e){}};
+{const wake=()=>{try{if(isHL(cfg.sym)&&Date.now()-lastMsg>45000)startFeed()}catch(e){}};
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()});window.addEventListener('online',wake)}
 /* the pair name in the top pill and in the bottom bar always follows the pair you are on, the moment you switch */
 {const nameSync=()=>{try{const t=$('#symt'),b=symBase(cfg.sym);if(t&&t.textContent!==b)t.textContent=b;sbarUpdate()}catch(e){}};
