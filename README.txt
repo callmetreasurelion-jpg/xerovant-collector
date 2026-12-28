@@ -136,3 +136,8 @@ v13 notes
 - Payment webhook URL: https://xerovant-collector.fly.dev/api/pay/webhook
 
 - v13.1: paid-plan locking is ON by default (set PLANS=off to disable). First start resets every account except the admin to Free (runs once).
+
+v14 notes
+- /health now shows the Fly machine id. Open https://xerovant-collector.fly.dev/health a few times: if the "machine" value changes between refreshes you are running TWO machines (two separate login databases). Keep one: Fly dashboard > app > Machines > destroy the extra one (and its volume once you have checked which has your data).
+- Sign-in provider hiccups now answer 503 (retry) instead of 401 (logged out).
+- New free delayed futures feed: GET /api/yf/<SYMBOL>=F and /api/yf/<SYMBOL>=F/ohlc?interval=&limit=&end= (Yahoo data, about 10-15 minutes behind, cached).

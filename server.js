@@ -335,7 +335,7 @@ setInterval(alClock, 15000);
 /* ---------- Deriv + Biquote price alerts, server side (work with the app closed) ----------
    Only the symbols that have an active price alert are watched. A closed market sends no ticks, so nothing can fire falsely at the weekend;
    when it reopens (Monday) the feeds resume on their own, a real gap through your level still alerts. */
-const EXT_RE = /^(dv|bq):[A-Za-z0-9_.\-]{2,24}$/i;
+const EXT_RE = /^(dv|bq):[A-Za-z0-9_.\-=]{2,24}$/i;
 const extOf = q => { q = String(q || ''); return EXT_RE.test(q) ? q.slice(0, 3).toLowerCase() + q.slice(3) : null; };
 const extSyms = k => { const o = []; for (const [s, l] of AL) if (s.startsWith(k + ':') && l.some(a => a.type === 'px')) o.push(s.slice(3)); return o.slice(0, 30); };
 const DVU = ['wss://api.derivws.com/trading/v1/options/ws/public', 'wss://ws.derivws.com/websockets/v3?app_id=1089'];
@@ -359,14 +359,55 @@ function extSync() {
     }
   }
 }
+
+/* ---------- delayed futures (Yahoo Finance chart data, free, about 10-15 minutes behind). The browser can not call Yahoo itself, so it asks here ---------- */
+const YF_SYM = /^[A-Z0-9]{1,6}=F$/, YF_IV = { '1m': ['1m', 60, 7], '5m': ['5m', 300, 58], '15m': ['15m', 900, 58], '30m': ['30m', 1800, 58], '1h': ['60m', 3600, 700], '4h': ['60m', 14400, 700], '1d': ['1d', 86400, 3650] };
+const yfCache = new Map(), yfHosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
+async function yfRaw(sym, q) {
+  let err;
+  for (const h of yfHosts) {
+    try {
+      const r = await fetch('https://' + h + '/v8/finance/chart/' + encodeURIComponent(sym) + '?' + q, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; XEROVANT)', Accept: 'application/json' }, signal: AbortSignal.timeout(9000) });
+      if (!r.ok) { err = new Error('yahoo ' + r.status); continue; }
+      const j = await r.json(), res = j && j.chart && j.chart.result && j.chart.result[0];
+      if (!res) { err = new Error('no data'); continue; } return res;
+    } catch (e) { err = e; }
+  }
+  throw err || new Error('yahoo unreachable');
+}
+function yfCached(key, ttl, fn) {
+  const now = Date.now(), c = yfCache.get(key); if (c && c.t > now) return c.p;
+  const p = fn(); yfCache.set(key, { t: now + ttl, p }); p.catch(() => yfCache.delete(key));
+  if (yfCache.size > 400) for (const [k, v] of yfCache) if (v.t < now) yfCache.delete(k); return p;
+}
+function yfBars(sym, iv, limit, end) {
+  const sp = YF_IV[iv]; if (!sp) return Promise.reject(new Error('interval'));
+  limit = Math.max(10, Math.min(1000, +limit || 500)); const endS = end ? Math.floor(+end / 1000) : Math.floor(Date.now() / 1000), key = 'b|' + sym + '|' + iv + '|' + limit + '|' + (end ? Math.floor(endS / 60) : 0);
+  return yfCached(key, end ? 600e3 : (iv === '1m' ? 20e3 : 60e3), async () => {
+    const [yi, sec, maxd] = sp, nowS = Math.floor(Date.now() / 1000);
+    let p1 = endS - Math.min(limit * (iv === '4h' ? 4 : 1) * sec * 1.7, maxd * 86400); if (p1 < nowS - maxd * 86400) p1 = nowS - maxd * 86400;
+    if (iv === '1m' && endS - p1 > 6.9 * 86400) p1 = endS - 6.9 * 86400; if (endS <= p1) return [];
+    const res = await yfRaw(sym, 'interval=' + yi + '&period1=' + Math.floor(p1) + '&period2=' + endS + '&includePrePost=false'), T = res.timestamp || [], Q = (res.indicators && res.indicators.quote && res.indicators.quote[0]) || {};
+    let out = []; for (let i = 0; i < T.length; i++) { const c = Q.close && Q.close[i]; if (!(c > 0)) continue; out.push({ t: T[i] * 1000, o: +Q.open[i] || c, h: +Q.high[i] || c, l: +Q.low[i] || c, c, v: +(Q.volume && Q.volume[i]) || 0 }); }
+    if (iv === '4h') { const m = new Map(), g = []; for (const b of out) { const k = Math.floor(b.t / 14400000) * 14400000; let r = m.get(k); if (!r) { r = { t: k, o: b.o, h: b.h, l: b.l, c: b.c, v: 0 }; m.set(k, r); g.push(r); } if (b.h > r.h) r.h = b.h; if (b.l < r.l) r.l = b.l; r.c = b.c; r.v += b.v; } out = g; }
+    return out.slice(-limit).map(b => ({ openTime: new Date(b.t).toISOString(), open: b.o, high: b.h, low: b.l, close: b.c, tickVolume: b.v }));
+  });
+}
+function yfQuote(sym) {
+  return yfCached('q|' + sym, 12e3, async () => {
+    const res = await yfRaw(sym, 'interval=1m&range=1d'), m = res.meta || {}, T = res.timestamp || [], Q = (res.indicators && res.indicators.quote && res.indicators.quote[0]) || {};
+    let p = +m.regularMarketPrice, t = (+m.regularMarketTime || 0) * 1000; for (let i = T.length - 1; i >= 0 && !(p > 0); i--) { if (Q.close && Q.close[i] > 0) { p = Q.close[i]; t = T[i] * 1000; } }
+    return { bid: 0, ask: 0, mid: p, last: p, t, delayed: true, marketState: p > 0 && Date.now() - t < 30 * 60e3 ? 'open' : 'closed' };
+  });
+}
 let bqBusy = false;
 async function bqTick() {
   if (bqBusy) return; const list = extSyms('bq'); if (!list.length) return; bqBusy = true;
   try {
     for (const s of list.slice(0, 20)) {
       try {
-        const r = await fetch((process.env.BIQUOTE || 'https://biquote.io') + '/api/' + encodeURIComponent(s), { signal: AbortSignal.timeout(6000) }); if (!r.ok) continue;
-        const j = await r.json(); if (j.marketState === 'closed') continue;
+        let j; if (/=F$/i.test(s)) j = await yfQuote(s.toUpperCase()); else { const r = await fetch((process.env.BIQUOTE || 'https://biquote.io') + '/api/' + encodeURIComponent(s), { signal: AbortSignal.timeout(6000) }); if (!r.ok) continue; j = await r.json(); }
+        if (j.marketState === 'closed') continue;
         const bid = +j.bid, ask = +j.ask, p = +j.mid || ((bid + ask) / 2); if (p > 0) alertTrade('bq:' + s, p, 1, false);
       } catch {}
     }
@@ -462,9 +503,15 @@ const handler = (req, res) => {
   if (u.pathname === '/health') {
     const now = Date.now(), lastAge = {}; for (const s of ALL) { const L = live[s]; lastAge[s] = L && L.agg && L.agg.at ? Math.round((now - L.agg.at) / 1000) : null; }
     let dbMB = null; try { dbMB = +(fs.statSync(DB_FILE).size / 1048576).toFixed(1); } catch {}
-    return send(req, res, 200, { ok: true, version: VERSION, uptimeSec: Math.round((now - T0) / 1000), lastTradeAgeSec: lastAge, dbMB, alerts: [...AL.values()].reduce((a, l) => a + l.length, 0), telegram: !!TG, auth: gate.status(), push: qPsN.get().c, memMB: Math.round(process.memoryUsage().rss / 1048576), errors: ERRN });
+    return send(req, res, 200, { ok: true, machine: process.env.FLY_MACHINE_ID || '', region: process.env.FLY_REGION || '', version: VERSION, uptimeSec: Math.round((now - T0) / 1000), lastTradeAgeSec: lastAge, dbMB, alerts: [...AL.values()].reduce((a, l) => a + l.length, 0), telegram: !!TG, auth: gate.status(), push: qPsN.get().c, memMB: Math.round(process.memoryUsage().rss / 1048576), errors: ERRN });
   }
-  if (REQ_AUTH && PROTECTED.test(u.pathname) && !gate.userOf(req)) return send(req, res, 401, { error: 'Sign in to use this feature', auth: true });   // before the response cache
+  if (u.pathname.startsWith('/api/yf/')) {
+    const m = /^\/api\/yf\/([^/]+)(?:\/(ohlc))?$/.exec(u.pathname), sym = m ? decodeURIComponent(m[1]).toUpperCase() : '';
+    if (!m || !YF_SYM.test(sym)) return send(req, res, 400, { error: 'unknown futures symbol' });
+    const task = m[2] ? yfBars(sym, u.searchParams.get('interval') || '1m', u.searchParams.get('limit'), u.searchParams.get('end')) : yfQuote(sym);
+    task.then(j => send(req, res, 200, j), e => send(req, res, 502, { error: 'delayed futures feed unreachable: ' + (e && e.message || 'error') })); return;
+  }
+  if (REQ_AUTH && PROTECTED.test(u.pathname) && !gate.userOf(req)) return gate.down(req) ? send(req, res, 503, { error: 'Sign-in check is slow right now. Retrying...', retry: true }) : send(req, res, 401, { error: 'Sign in to use this feature', auth: true });   // before the response cache
   if (REQ_AUTH && gate.plansOn && /^\/api\/(fp|bigs|depth)$/.test(u.pathname) && !gate.isPro(gate.userOf(req))) return send(req, res, 402, { error: 'Pro plan required', pro: true });
   if (req.method === 'GET' && (u.pathname === '/api/fp' || u.pathname === '/api/bigs')) { const c = rc.get(req.url); if (c && c.exp > Date.now() && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { res.writeHead(200, c.h); return res.end(c.z); } }
   if (u.pathname === '/api/tg') return send(req, res, 200, { enabled: !!TG, bot: tgUser, push: true });
@@ -537,4 +584,4 @@ async function main() {
   if (!process.env.NO_BACKFILL) { backfillAll().catch(e => log('backfill', e.message)); setInterval(() => backfillAll().catch(() => {}), 6 * 3600 * 1000); }
 }
 if (require.main === module) main();
-module.exports = { extSync, bqTick, extOf, depth, Agg, zipEntry, parseCsv, fp, db, alertTrade, alLoad, AL, alClock, dayLevels, qAlPut };
+module.exports = { yfBars, yfQuote, extSync, bqTick, extOf, depth, Agg, zipEntry, parseCsv, fp, db, alertTrade, alLoad, AL, alClock, dayLevels, qAlPut };
