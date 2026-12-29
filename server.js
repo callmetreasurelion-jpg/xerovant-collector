@@ -400,6 +400,48 @@ function yfQuote(sym) {
     return { bid: 0, ask: 0, mid: p, last: p, t, delayed: true, marketState: p > 0 && Date.now() - t < 30 * 60e3 ? 'open' : 'closed' };
   });
 }
+
+/* ---------- FXCM free historical candles (candledata.fxcorporate.com): 21 forex pairs, 1-minute / hourly / daily files, UTC, personal-use licence. Used only to extend forex history further back; if a file is missing it simply returns nothing ---------- */
+const FXCM_PAIRS = new Set('AUDCAD AUDCHF AUDJPY AUDNZD CADCHF EURAUD EURCHF EURGBP EURJPY EURUSD GBPCHF GBPJPY GBPNZD GBPUSD NZDCAD NZDCHF NZDJPY NZDUSD USDCAD USDCHF USDJPY'.split(' '));
+const FXCM_BASE = process.env.FXCM_DATA || 'https://candledata.fxcorporate.com', fxFiles = new Map();
+const FXCM_IV = { '1m': [60, 'm1'], '5m': [300, 'm1'], '15m': [900, 'm1'], '30m': [1800, 'm1'], '1h': [3600, 'H1'], '4h': [14400, 'H1'], '1d': [86400, 'D1'] };
+function isoWeek(ms) { const d = new Date(ms); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7)); const y = d.getUTCFullYear(); return [y, Math.ceil(((d - Date.UTC(y, 0, 1)) / 864e5 + 1) / 7)]; }
+function fxParse(txt) {
+  const L = txt.split(/\r?\n/).filter(x => x.trim()); if (!L.length) return [];
+  let h = L[0].split(',').map(x => x.trim().toLowerCase()), start = 0, ix = { t: 0, bo: 1, bh: 2, bl: 3, bc: 4, ao: 5, ah: 6, al: 7, ac: 8, v: -1 };
+  if (/[a-z]/.test(h[0])) { start = 1; const f = n => h.findIndex(x => x === n); ix = { t: Math.max(0, h.findIndex(x => x.includes('date') || x === 'time')), bo: f('bidopen'), bh: f('bidhigh'), bl: f('bidlow'), bc: f('bidclose'), ao: f('askopen'), ah: f('askhigh'), al: f('asklow'), ac: f('askclose'), v: h.findIndex(x => x.includes('tick') || x.includes('volume')) }; if (ix.bc < 0) { const o = f('open'); if (o >= 0) ix = { t: ix.t, bo: o, bh: f('high'), bl: f('low'), bc: f('close'), ao: -1, ah: -1, al: -1, ac: -1, v: ix.v }; else return []; } }
+  const rows = L.slice(start).map(l => l.split(',')); let dmy = false;
+  for (const r of rows.slice(0, 400)) { const m = /^(\d{1,2})\/(\d{1,2})\/\d{4}/.exec((r[ix.t] || '').trim()); if (m && +m[1] > 12) { dmy = true; break; } }
+  const out = [];
+  for (const r of rows) {
+    const ts = (r[ix.t] || '').trim(); let t = NaN, m;
+    if ((m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):?(\d{2})?/.exec(ts))) t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+    else if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})[ T](\d{1,2}):(\d{2}):?(\d{2})?/.exec(ts))) t = dmy ? Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +(m[6] || 0)) : Date.UTC(+m[3], +m[1] - 1, +m[2], +m[4], +m[5], +(m[6] || 0));
+    if (!isFinite(t)) continue;
+    const mid = (b, a) => { const B = +r[b], A = a >= 0 ? +r[a] : NaN; return B > 0 && A > 0 ? (B + A) / 2 : B > 0 ? B : NaN; };
+    const o = mid(ix.bo, ix.ao), hh = mid(ix.bh, ix.ah), l = mid(ix.bl, ix.al), c = mid(ix.bc, ix.ac); if (!(c > 0)) continue;
+    out.push({ t, o: o || c, h: hh || c, l: l || c, c, v: ix.v >= 0 ? (+r[ix.v] || 0) : 0 });
+  }
+  return out;
+}
+async function fxFile(pair, per, y, w) {
+  const url = FXCM_BASE + '/' + per + '/' + pair + '/' + y + (per === 'D1' ? '' : '/' + w) + '.csv.gz', c = fxFiles.get(url); if (c && c.t > Date.now()) return c.p;
+  const p = (async () => { const r = await fetch(url, { signal: AbortSignal.timeout(12000) }); if (!r.ok) return []; return fxParse(require('zlib').gunzipSync(Buffer.from(await r.arrayBuffer())).toString('utf8')); })().catch(() => []);
+  fxFiles.set(url, { t: Date.now() + 6 * 3600e3, p }); if (fxFiles.size > 40) fxFiles.delete(fxFiles.keys().next().value); return p;
+}
+async function fxcmBars(pair, iv, limit, end, only) {
+  const sp = FXCM_IV[iv]; if (!sp || !FXCM_PAIRS.has(pair)) return [];
+  limit = Math.max(10, Math.min(1000, +limit || 500)); const sec = sp[0], per = only || sp[1], ms = sec * 1000, endMs = +end || Date.now(); let rows = [], cur = endMs - 1;
+  for (let i = 0; i < 12; i++) {
+    const [y, w] = isoWeek(cur), part = await fxFile(pair, per, y, w);
+    if (per === 'D1') { rows = part.filter(x => x.t < endMs).concat(rows); if (rows.length >= limit) break; cur = Date.UTC(y, 0, 1) - 1; if (y < 2012) break; }
+    else { if (!part.length && !rows.length && i > 1) break; rows = part.filter(x => x.t < endMs).concat(rows); const g = new Set(rows.map(x => Math.floor(x.t / ms))); if (g.size >= limit + 2) break; cur = Date.UTC(...(() => { const d = new Date(cur); d.setUTCDate(d.getUTCDate() - 7); return [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes()]; })()); if (cur < Date.UTC(2012, 0, 1)) break; }
+  }
+  const m = new Map(), out = []; rows.sort((a, b) => a.t - b.t);
+  for (const b of rows) { const k = Math.floor(b.t / ms) * ms; let r = m.get(k); if (!r) { r = { t: k, o: b.o, h: b.h, l: b.l, c: b.c, v: 0 }; m.set(k, r); out.push(r); } if (b.h > r.h) r.h = b.h; if (b.l < r.l) r.l = b.l; r.c = b.c; r.v += b.v; }
+  if (!out.length && per === 'H1' && !only) return fxcmBars(pair, iv, limit, end, 'm1');
+  return out.filter(b => b.t + ms <= endMs).slice(-limit).map(b => ({ openTime: new Date(b.t).toISOString(), open: b.o, high: b.h, low: b.l, close: b.c, tickVolume: b.v }));
+}
 let bqBusy = false;
 async function bqTick() {
   if (bqBusy) return; const list = extSyms('bq'); if (!list.length) return; bqBusy = true;
@@ -505,6 +547,11 @@ const handler = (req, res) => {
     let dbMB = null; try { dbMB = +(fs.statSync(DB_FILE).size / 1048576).toFixed(1); } catch {}
     return send(req, res, 200, { ok: true, machine: process.env.FLY_MACHINE_ID || '', region: process.env.FLY_REGION || '', version: VERSION, uptimeSec: Math.round((now - T0) / 1000), lastTradeAgeSec: lastAge, dbMB, alerts: [...AL.values()].reduce((a, l) => a + l.length, 0), telegram: !!TG, auth: gate.status(), push: qPsN.get().c, memMB: Math.round(process.memoryUsage().rss / 1048576), errors: ERRN });
   }
+  if (u.pathname.startsWith('/api/fxcm/')) {
+    const m = /^\/api\/fxcm\/([A-Za-z]{6})\/ohlc$/.exec(u.pathname);
+    if (!m) return send(req, res, 400, { error: 'unknown pair' });
+    fxcmBars(m[1].toUpperCase(), u.searchParams.get('interval') || '1m', u.searchParams.get('limit'), u.searchParams.get('end')).then(j => send(req, res, 200, j), e => send(req, res, 502, { error: 'history source unreachable' })); return;
+  }
   if (u.pathname.startsWith('/api/yf/')) {
     const m = /^\/api\/yf\/([^/]+)(?:\/(ohlc))?$/.exec(u.pathname), sym = m ? decodeURIComponent(m[1]).toUpperCase() : '';
     if (!m || !YF_SYM.test(sym)) return send(req, res, 400, { error: 'unknown futures symbol' });
@@ -584,4 +631,4 @@ async function main() {
   if (!process.env.NO_BACKFILL) { backfillAll().catch(e => log('backfill', e.message)); setInterval(() => backfillAll().catch(() => {}), 6 * 3600 * 1000); }
 }
 if (require.main === module) main();
-module.exports = { yfBars, yfQuote, extSync, bqTick, extOf, depth, Agg, zipEntry, parseCsv, fp, db, alertTrade, alLoad, AL, alClock, dayLevels, qAlPut };
+module.exports = { fxcmBars, fxParse, yfBars, yfQuote, extSync, bqTick, extOf, depth, Agg, zipEntry, parseCsv, fp, db, alertTrade, alLoad, AL, alClock, dayLevels, qAlPut };

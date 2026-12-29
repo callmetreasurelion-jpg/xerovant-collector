@@ -141,3 +141,4 @@ v14 notes
 - /health now shows the Fly machine id. Open https://xerovant-collector.fly.dev/health a few times: if the "machine" value changes between refreshes you are running TWO machines (two separate login databases). Keep one: Fly dashboard > app > Machines > destroy the extra one (and its volume once you have checked which has your data).
 - Sign-in provider hiccups now answer 503 (retry) instead of 401 (logged out).
 - New free delayed futures feed: GET /api/yf/<SYMBOL>=F and /api/yf/<SYMBOL>=F/ohlc?interval=&limit=&end= (Yahoo data, about 10-15 minutes behind, cached).
+- FXCM free history: GET /api/fxcm/<PAIR>/ohlc?interval=&limit=&end= (21 forex pairs, UTC, from candledata.fxcorporate.com). Personal-use licence; returns an empty list if FXCM has no file for that week.
