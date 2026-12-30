@@ -239,7 +239,7 @@ const AL = new Map();                  // sym -> [{id,chat,type,val,dir,side,onc
 const sent = new Map();                // chat -> [timestamps] (rate limit)
 try { db.exec('ALTER TABLE alerts ADD COLUMN x TEXT'); } catch (e) { /* column exists */ }
 const qAlDel = db.prepare('DELETE FROM alerts WHERE chat=?'), qAlPut = db.prepare('INSERT OR REPLACE INTO alerts(id,chat,sym,type,val,dir,side,once,name,created,x) VALUES(?,?,?,?,?,?,?,?,?,?,?)'), qAlOff = db.prepare('DELETE FROM alerts WHERE chat=? AND id=?');
-function alLoad() { const keep = new Map(); for (const [sy, l] of AL) for (const a of l) keep.set(a.chat + '|' + a.id + '|' + sy, a); AL.clear(); for (const r of db.prepare('SELECT * FROM alerts').all()) { if (!AL.has(r.sym)) AL.set(r.sym, []); let x = {}; try { x = JSON.parse(r.x || '{}'); } catch {} const o = keep.get(r.chat + '|' + r.id + '|' + r.sym); AL.get(r.sym).push({ ...r, ...x, px: o ? o.px : null, last: o ? o.last : 0, bt: o ? o.bt : undefined, day: o ? o.day : undefined }); } }
+function alLoad() { const keep = new Map(); for (const [sy, l] of AL) for (const a of l) keep.set(a.chat + '|' + a.id + '|' + sy, a); AL.clear(); for (const r of db.prepare('SELECT * FROM alerts').all()) { if (!AL.has(r.sym)) AL.set(r.sym, []); let x = {}; try { x = JSON.parse(r.x || '{}'); } catch {} const o = keep.get(r.chat + '|' + r.id + '|' + r.sym); AL.get(r.sym).push({ ...r, ...x, px: o ? o.px : null, last: o ? o.last : 0, bt: o ? o.bt : undefined, day: o ? o.day : undefined, setDay: o ? o.setDay : undefined, upDay: o ? o.upDay : undefined, dnDay: o ? o.dnDay : undefined }); } }
 async function tgSend(chat, text) {
   if (!TG || /^\d{15}$/.test(chat)) return false;   // 15-digit codes are phone-notification devices, not Telegram chats
   const now = Date.now(), l = (sent.get(chat) || []).filter(t => now - t < 3600000);
@@ -309,6 +309,11 @@ function dayLevels(sym, now) {
   lvc.set(k, { v, exp: now + 300000 }); return v;
 }
 const tfMin = t => { const m = /^(\d+)([mhdw])$/.exec(String(t || '')); return m ? +m[1] * ({ m: 1, h: 60, d: 1440, w: 10080 }[m[2]]) : 15; };
+/* opening-range sessions (same rules as the app): New York 9:30, London 8:00, or the daily 00:00 UTC open */
+const nthSunS = (y, mo, n) => { const f = (7 - new Date(Date.UTC(y, mo, 1)).getUTCDay()) % 7 + 1; return n > 0 ? f + (n - 1) * 7 : (l => l.getUTCDate() - l.getUTCDay())(new Date(Date.UTC(y, mo + 1, 0))); };
+const usDstS = t => { const y = new Date(t).getUTCFullYear(); return t >= Date.UTC(y, 2, nthSunS(y, 2, 2)) && t < Date.UTC(y, 10, nthSunS(y, 10, 1)); };
+const euDstS = t => { const y = new Date(t).getUTCFullYear(); return t >= Date.UTC(y, 2, nthSunS(y, 2, -1)) && t < Date.UTC(y, 9, nthSunS(y, 9, -1)); };
+const orbStartS = (d, ses) => ses === 'ny' ? d + (usDstS(d) ? 13.5 : 14.5) * 36e5 : ses === 'ldn' ? d + (euDstS(d) ? 7 : 8) * 36e5 : d;
 /* clock-driven alerts (time, candle close, bar delta) so they also reach you while the app is closed */
 function alClock() {
   const now = Date.now(), d = new Date(now), hh = String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0'), day = d.getUTCDate();
@@ -324,6 +329,22 @@ function alClock() {
         } else if (a.bt !== b) {
           const rows = fp(sym, b, now + 1), dl = rows.reduce((s, r) => s + r[5] - r[6], 0);
           if (a.dir === 'dn' ? dl <= -a.val : dl >= a.val) { a.bt = b; msg = `📊 ${nm(sym)} ${a.tf || ''} bar delta ${dl.toFixed(1)}`; }
+        }
+      }
+      else if (a.type === 'orb') {   /* opening range: set, and candle closes beyond it (with that candle's delta) */
+        const om = Math.max(1, +a.val || 15), tf = tfMin(a.tf) * 60000, b = Math.floor(now / tf) * tf, win = (+a.win || 4) * 36e5;
+        if (a.bt == null) { a.bt = b; continue; }
+        if (b !== a.bt) {
+          const cl = a.bt; a.bt = b; const d0 = Math.floor(cl / 864e5) * 864e5, st = orbStartS(d0, a.ses || 'ny'), en = st + om * 60000;
+          const rg = fp(sym, st, en); if (!rg.length) continue; let hi = -1e18, lo = 1e18; for (const r of rg) { if (r[2] > hi) hi = r[2]; if (r[3] < lo) lo = r[3]; }
+          if (cl < en && b >= en) { if (a.dir === 'set' || a.dir === 'any') { if (a.setDay !== d0) { a.setDay = d0; msg = `📐 ${nm(sym)} opening range set\nHigh ${fmt(hi)} · Low ${fmt(lo)}`; } } }
+          else if (cl >= en && cl < en + win && a.dir !== 'set') {
+            const rows = fp(sym, cl, b); if (rows.length) {
+              const c = rows[rows.length - 1][4], dl = rows.reduce((q, r) => q + r[5] - r[6], 0), up = c > hi, dn = c < lo;
+              if (up && a.upDay !== d0) { a.upDay = d0; msg = `🚀 ${nm(sym)} ${a.tf} candle closed ABOVE the opening range (${fmt(hi)}) at ${fmt(c)}\nDelta ${dl >= 0 ? '+' : ''}${dl.toFixed(1)} ${dl > 0 ? '· buyers confirm' : '· delta does NOT confirm'}`; }
+              else if (dn && a.dnDay !== d0) { a.dnDay = d0; msg = `🔻 ${nm(sym)} ${a.tf} candle closed BELOW the opening range (${fmt(lo)}) at ${fmt(c)}\nDelta ${dl >= 0 ? '+' : ''}${dl.toFixed(1)} ${dl < 0 ? '· sellers confirm' : '· delta does NOT confirm'}`; }
+            }
+          }
         }
       }
     } catch (e) { log('alClock', e.message); }
@@ -361,7 +382,7 @@ function extSync() {
 }
 
 /* ---------- delayed futures (Yahoo Finance chart data, free, about 10-15 minutes behind). The browser can not call Yahoo itself, so it asks here ---------- */
-const YF_SYM = /^[A-Z0-9]{1,6}=F$/, YF_IV = { '1m': ['1m', 60, 7], '5m': ['5m', 300, 58], '15m': ['15m', 900, 58], '30m': ['30m', 1800, 58], '1h': ['60m', 3600, 700], '4h': ['60m', 14400, 700], '1d': ['1d', 86400, 3650] };
+const YF_SYM = /^(?:[A-Z0-9]{1,6}=F|[A-Z]{6}=X)$/, YF_IV = { '1m': ['1m', 60, 7], '5m': ['5m', 300, 58], '15m': ['15m', 900, 58], '30m': ['30m', 1800, 58], '1h': ['60m', 3600, 700], '4h': ['60m', 14400, 700], '1d': ['1d', 86400, 3650] };
 const yfCache = new Map(), yfHosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
 async function yfRaw(sym, q) {
   let err;
@@ -496,7 +517,7 @@ function tgPoll() {
   return Promise.resolve();
 }
 const rc = new Map();
-const REQ_AUTH = process.env.REQUIRE_AUTH !== 'off', PROTECTED = /^\/api\/(fp|bigs|depth|alerts|push\/sub|push\/off|push\/test|tg\/test)$/;
+const REQ_AUTH = process.env.REQUIRE_AUTH !== 'off', PROTECTED = /^\/api\/(fp|bigs|depth|alerts|push\/sub|push\/off|push\/test|tg\/test|tg\/say)$/;
 gate = require('./auth')({ db, log, googleId: process.env.GOOGLE_CLIENT_ID, secret: process.env.GATE_SECRET || process.env.AUTH_SECRET, admin: process.env.ADMIN_CHAT, origins: ORIGINS, appFile: path.join(__dirname, 'private', 'app.html'), cors: req => corsOf(req), tgSend: (c, t) => tgSend(c, t), jwksUrl: process.env.GOOGLE_JWKS_URL });   // accounts + app delivery
 function readBody(req, cb) { let b = ''; req.on('data', d => { b += d; if (b.length > 65536) req.destroy(); }); req.on('end', () => { try { cb(JSON.parse(b || '{}')); } catch { cb(null); } }); }
 function send(req, res, code, obj, ttl) {
@@ -573,12 +594,13 @@ const handler = (req, res) => {
   if (req.method === 'POST' && u.pathname === '/api/push/off') return readBody(req, b => { const ep = String(b && b.endpoint || ''); if (PUSH_OK.test(ep)) { qPsDel.run(ep); pmsg.delete(sid(ep)); } send(req, res, 200, { ok: true }); });
   if (req.method === 'POST' && u.pathname === '/api/push/test') return readBody(req, async b => { if (!b || !/^-?\d{4,20}$/.test(String(b.chat || ''))) return send(req, res, 400, { error: 'bad chat' }); const n = qPsBy.all(String(b.chat)).length; await pushNotify(String(b.chat), '✅ XEROVANT notifications work', 'Alerts will ring like this, even when the app is closed.'); send(req, res, 200, { ok: n > 0, devices: n }); });
   if (req.method === 'POST' && u.pathname === '/api/tg/test') return readBody(req, async b => { if (!b || !/^-?\d{4,20}$/.test(String(b.chat || ''))) return send(req, res, 400, { error: 'bad chat code' }); const ok = await tgSend(String(b.chat), '✅ XEROVANT is connected. Your alerts will arrive here.'); send(req, res, 200, { ok }); });
+  if (req.method === 'POST' && u.pathname === '/api/tg/say') return readBody(req, async b => { if (!b || !/^-?\d{4,20}$/.test(String(b.chat || '')) || typeof b.text !== 'string') return send(req, res, 400, { error: 'bad request' }); const k = 'say' + b.chat, now = Date.now(); const q = (global.__say = global.__say || new Map()); const l = (q.get(k) || []).filter(t => now - t < 60000); if (l.length >= 20) return send(req, res, 429, { error: 'slow down' }); l.push(now); q.set(k, l); const ok = await tgSend(String(b.chat), b.text.slice(0, 600) + '\n\u{1F551} XEROVANT strategy alert'); send(req, res, 200, { ok }); });
   if (req.method === 'POST' && u.pathname === '/api/alerts') return readBody(req, b => {
     if (!b || !/^-?\d{4,20}$/.test(String(b.chat || '')) || !Array.isArray(b.alerts)) return send(req, res, 400, { error: 'bad request' });
     const chat = String(b.chat); qAlDel.run(chat); let n = 0, skipped = 0;
     for (const a of b.alerts.slice(0, 50)) {
-      const ex = extOf(a.sym), sym = ex ? (['px', 'time'].includes(a.type) ? ex : null) : symOf(a.sym); if (!sym || !a.active || !['px', 'whale', 'time', 'close', 'delta', 'lvl'].includes(a.type) || (['px', 'whale', 'delta'].includes(a.type) && !(+a.val > 0)) || (a.type === 'lvl' && !LVN[a.lv]) || (a.type === 'time' && !/^\d\d:\d\d$/.test(String(a.hhmm || '')))) { skipped++; continue; }
-      qAlPut.run(String(a.id).slice(0, 40), chat, sym, a.type, +a.val || 0, a.dir || 'any', a.side || 'any', a.once === false ? 0 : 1, String(a.name || '').slice(0, 80), Date.now(), JSON.stringify({ tz: isFinite(+b.tz) && b.tz !== null && b.tz !== '' ? +b.tz : 2, hhmm: a.hhmm || '', label: String(a.label || '').slice(0, 40), tf: String(a.tf || '15m').slice(0, 4), lv: a.lv || '' })); n++;
+      const ex = extOf(a.sym), sym = ex ? (['px', 'time'].includes(a.type) ? ex : null) : symOf(a.sym); if (!sym || !a.active || !['px', 'whale', 'time', 'close', 'delta', 'lvl', 'orb'].includes(a.type) || (['px', 'whale', 'delta', 'orb'].includes(a.type) && !(+a.val > 0)) || (a.type === 'lvl' && !LVN[a.lv]) || (a.type === 'time' && !/^\d\d:\d\d$/.test(String(a.hhmm || '')))) { skipped++; continue; }
+      qAlPut.run(String(a.id).slice(0, 40), chat, sym, a.type, +a.val || 0, a.dir || 'any', a.side || 'any', a.once === false ? 0 : 1, String(a.name || '').slice(0, 80), Date.now(), JSON.stringify({ tz: isFinite(+b.tz) && b.tz !== null && b.tz !== '' ? +b.tz : 2, hhmm: a.hhmm || '', label: String(a.label || '').slice(0, 40), tf: String(a.tf || '15m').slice(0, 4), lv: a.lv || '', ses: ['ny', 'ldn', 'day'].includes(a.ses) ? a.ses : 'ny', win: Math.min(24, Math.max(.5, +a.win || 4)) })); n++;
     }
     alLoad(); send(req, res, 200, { ok: true, n, skipped });
   });

@@ -287,7 +287,7 @@ const DEF={sym:'BTCUSDT',tf:'1m',mode:'candles',tz:'2',stInfo:false,cBg:'',cGrid
  gradient:true,upC:'#19f0c8',dnC:'#ff3d8b',autoText:true,textC:'#e6ecf7',bubA:.55,
  va:false,vaPct:70,poc:false,imb:false,imbR:3,big:false,bigUsd:100000,bubbles:false,prof:false,volProf:false,cvd:false,vol:false,
  sideOn:true,grid:false,bigSz:'qty',bigQty:0,bigPct:99.8,tpoLet:true,sess:false,nyOff:'auto',wm:'logo',cvdAnch:'day',tpoAnch:'day',tpoDays:3,cd:true,cvdPx:0,volPx:0,sr:false,srPrd:10,srSrc:'hl',srW:5,srMin:1,srMax:6,srLoop:290,srPiv:false,srBrk:true,srAlert:false,srRes:'#ff3d8b',srSup:'#19f0c8',srIn:'#7c8bb0',srA:.16,cvdStyle:'line',
- hist:30,server:'',srvOn:true,srvDays:7,bigDays:2,sigOn:false,mom:false,momP:10,bigSide:'both',sessH:'0',tpoMin:30,tpoN:40,vwap:false,levels:false,stk:false,alerts:false,alertUsd:500000,ema1:false,ema1p:9,ema2:false,ema2p:21,ema3:false,ema3p:50,sma:false,smap:200,bb:false,bbp:20,bbs:2,read:false,heat:false,seam:true,keepDraw:false,magnet:0,drFav:['tl','hl','rc'],drDef:{},absLines:false,fpCandle:'strip',smc:false,smcLen:10,smcIl:3,smcInt:true,smcBos:true,smcName:'mss',smcLbl:true,smcOb:true,smcObN:5,smcObInt:false,smcMit:'close',smcShowMit:false,smcFvg:true,smcFvgN:6,smcFvgMin:10,smcEq:false,smcEqL:3,smcEqT:.1,smcPd:false,smcSw:false,smcBull:'#19f0c8',smcBear:'#ff3d8b',smcOp:.2,smcFs:10,smcExt:'chart',smcExtN:20,ixFav:[],tpoMarks:true,anchMin:90,customTf:[],pfType:'delta',pfAlign:'right',pfWidth:70,pfGap:1,pfFont:0,pfNums:'auto',pfNorm:'p95',pfImb:true,pfImbR:3,pfImbMin:8,pfNodes:'none',pfNodeS:3,pfDots:false,pfSum:true,tpoBody:true,tpoClr:'period',tfFav:['1m','5m','15m','1h','4h','1d'],alHide:false,zz:false,zzD:12,zzV:5,zzB:3,ixv:0};
+ hist:30,server:'',srvOn:true,srvDays:7,bigDays:2,sigOn:false,mom:false,momP:10,bigSide:'both',sessH:'0',tpoMin:30,tpoN:40,vwap:false,levels:false,stk:false,alerts:false,alertUsd:500000,ema1:false,ema1p:9,ema2:false,ema2p:21,ema3:false,ema3p:50,sma:false,smap:200,bb:false,bbp:20,bbs:2,read:false,heat:false,seam:true,keepDraw:false,magnet:0,drFav:['tl','hl','rc'],drDef:{},absLines:false,fpCandle:'strip',smc:false,smcLen:10,smcIl:3,smcInt:true,smcBos:true,smcName:'mss',smcLbl:true,smcOb:true,smcObN:5,smcObInt:false,smcMit:'close',smcShowMit:false,smcFvg:true,smcFvgN:6,smcFvgMin:10,smcEq:false,smcEqL:3,smcEqT:.1,smcPd:false,smcSw:false,smcBull:'#19f0c8',smcBear:'#ff3d8b',smcOp:.2,smcFs:10,smcExt:'chart',smcExtN:20,ixFav:[],tpoMarks:true,tpoVaLn:true,anchMin:90,customTf:[],pfType:'delta',pfAlign:'right',pfWidth:70,pfGap:1,pfFont:0,pfNums:'auto',pfNorm:'p95',pfImb:true,pfImbR:3,pfImbMin:8,pfNodes:'none',pfNodeS:3,pfDots:false,pfSum:true,tpoBody:true,tpoClr:'period',tfFav:['1m','5m','15m','1h','4h','1d'],alHide:false,zz:false,zzD:12,zzV:5,zzB:3,ixv:0};
 const PANE=window.XV_PANE||(new URLSearchParams(location.search)).get('p')||'1',CK='xv_cfg_'+PANE,FRAMED=window.parent!==window;
 let TABS0=null;
 let cfg=(()=>{try{if(window.XV_CFG0)return Object.assign({},DEF,window.XV_CFG0);const tj=JSON.parse(localStorage.getItem('xv_tabs_'+PANE)||'null');if(tj&&tj.t&&tj.t.length){TABS0={a:Math.max(0,Math.min(tj.t.length-1,tj.a|0)),t:tj.t};return Object.assign({},DEF,TABS0.t[TABS0.a].cfg)}return Object.assign({},DEF,JSON.parse(localStorage.getItem(CK)||'{}'))}catch(e){return Object.assign({},DEF)}})();
@@ -379,15 +379,15 @@ function tryHost(gen,i){
  const next=()=>{if(skipped||opened||gen!==feedGen)return;skipped=true;clearTimeout(to);try{sock.close()}catch(e){}tryHost(gen,i+1)};
  const to=setTimeout(next,S.hadLive?7000:5000);
  sock.onopen=()=>{
-  opened=true;clearTimeout(to);lastMsg=Date.now();liveBuf=[];histDone=false;S.feed='live';S.rest=h.rest;setStatus('live','LIVE · Binance');startWatch(h,gen);
+  if(gen!==feedGen||sock!==ws){try{sock.close()}catch(e){}return}opened=true;clearTimeout(to);lastMsg=Date.now();liveBuf=[];histDone=false;S.feed='live';S.rest=h.rest;setStatus('live','LIVE · Binance');startWatch(h,gen);
   if(S.hadLive&&S.trades.length)resync(gen,h);else loadHistory(gen,h);
   S.hadLive=true;
  };
  sock.onmessage=ev=>{
-  lastMsg=Date.now();S.rcN=0;if(S.stl){S.stl=0;setStatus('live','LIVE · Binance')}
+  if(gen!==feedGen||sock!==ws)return;lastMsg=Date.now();S.rcN=0;if(S.stl){S.stl=0;setStatus('live','LIVE · Binance')}
   let m;try{m=JSON.parse(ev.data)}catch(e){return}
   const d=m.data;if(!d)return;
-  if(m.stream.endsWith('@aggTrade')){const tr={id:d.a,t:d.T,p:+d.p,q:+d.q,m:d.m};if(histDone)addTrade(tr);else liveBuf.push(tr)}
+  if(m.stream.endsWith('@aggTrade')){if(d.s&&d.s!==cfg.sym)return;const tr={id:d.a,t:d.T,p:+d.p,q:+d.q,m:d.m};if(histDone)addTrade(tr);else liveBuf.push(tr)}
   else if(d.bids){S.book.b=d.bids.map(x=>[+x[0],+x[1]]);S.book.a=d.asks.map(x=>[+x[0],+x[1]])}
  };
  sock.onclose=()=>{clearTimeout(to);if(gen!==feedGen||sock!==ws)return;if(!opened)next();else{setStatus('wait','Reconnecting…');setTimeout(()=>{if(gen===feedGen)tryHost(gen,0)},rcDelay())}};
@@ -685,7 +685,7 @@ function startHL(gen){
  const fail=()=>{if(opened||gen!==feedGen)return;try{sock.close()}catch(e){}if(S.hadLive)setTimeout(()=>{if(gen===feedGen)startHL(gen)},1500);else{S.rest=null;setStatus('wait','Hyperliquid unreachable \u00b7 retrying\u2026');setTimeout(()=>{if(gen===feedGen)startHL(gen)},3000)}};
  const to=setTimeout(fail,S.hadLive?8000:6000);
  sock.onopen=()=>{
-  opened=true;clearTimeout(to);lastMsg=Date.now();S.feed='live';setStatus('live','LIVE · Hyperliquid');
+  if(gen!==feedGen||sock!==ws){try{sock.close()}catch(e){}return}opened=true;clearTimeout(to);lastMsg=Date.now();S.feed='live';setStatus('live','LIVE · Hyperliquid');
   sock.send(JSON.stringify({method:'subscribe',subscription:{type:'trades',coin}}));
   sock.send(JSON.stringify({method:'subscribe',subscription:{type:'l2Book',coin}}));
   clearInterval(hlPing);hlPing=setInterval(()=>{try{sock.send(JSON.stringify({method:'ping'}))}catch(e){}},30000);
@@ -784,7 +784,9 @@ const FUTN={'ES=F':'S&P 500 E-mini','NQ=F':'Nasdaq 100 E-mini','YM=F':'Dow E-min
 const FUTDEF=Object.keys(FUTN).map(n=>({s:'bq:'+n,n:n.replace('=F',''),d:FUTN[n]+' futures · delayed (free)',fx:0,m:2,fut:1}));
 const FXCM21=new Set('AUDCAD AUDCHF AUDJPY AUDNZD CADCHF EURAUD EURCHF EURGBP EURJPY EURUSD GBPCHF GBPJPY GBPNZD GBPUSD NZDCAD NZDCHF NZDJPY NZDUSD USDCAD USDCHF USDJPY'.split(' '));
 const isFX21=s=>/^bq:/i.test(String(s||''))&&FXCM21.has(String(s).slice(3).toUpperCase());
-const bqUrl=path=>{const m=/^\/api\/([^/?]+)(.*)$/.exec(path);if(m&&/[?&]end=/.test(m[2])&&FXCM21.has(decodeURIComponent(m[1]).toUpperCase())){const b=(((typeof window!=='undefined'&&window.XV_SERVER)||SRV_DEFAULT)+'').trim().replace(/\/+$/,'');return b+'/api/fxcm/'+m[1]+m[2]}if(m&&/(=|%3D)F$/i.test(decodeURIComponent(m[1]))){const b=(((typeof window!=='undefined'&&window.XV_SERVER)||SRV_DEFAULT)+'').trim().replace(/\/+$/,'');return b+'/api/yf/'+m[1]+m[2]}return BQ+path};
+const isYFX=s=>/^bq:[A-Za-z]{6}$/.test(String(s||''))&&!FXCM21.has(String(s).slice(3).toUpperCase());
+const bqExt=s=>isFUT(s)||isFX21(s)||isYFX(s);
+const bqUrl=path=>{const m=/^\/api\/([^/?]+)(.*)$/.exec(path);if(m&&/[?&]end=/.test(m[2])&&FXCM21.has(decodeURIComponent(m[1]).toUpperCase())){const b=(((typeof window!=='undefined'&&window.XV_SERVER)||SRV_DEFAULT)+'').trim().replace(/\/+$/,'');return b+'/api/fxcm/'+m[1]+m[2]}if(m&&/[?&]end=/.test(m[2])&&/^[A-Za-z]{6}$/.test(decodeURIComponent(m[1]))&&!FXCM21.has(decodeURIComponent(m[1]).toUpperCase())){const b=(((typeof window!=='undefined'&&window.XV_SERVER)||SRV_DEFAULT)+'').trim().replace(/\/+$/,'');return b+'/api/yf/'+decodeURIComponent(m[1]).toUpperCase()+'=X'+m[2]}if(m&&/(=|%3D)F$/i.test(decodeURIComponent(m[1]))){const b=(((typeof window!=='undefined'&&window.XV_SERVER)||SRV_DEFAULT)+'').trim().replace(/\/+$/,'');return b+'/api/yf/'+m[1]+m[2]}return BQ+path};
 const BQCUR={EUR:'Euro',USD:'US Dollar',GBP:'British Pound',JPY:'Japanese Yen',CHF:'Swiss Franc',AUD:'Australian Dollar',CAD:'Canadian Dollar',NZD:'New Zealand Dollar',XAU:'Gold',XAG:'Silver'};
 const BQDEF=('EURUSD GBPUSD USDJPY USDCHF AUDUSD USDCAD NZDUSD EURGBP EURJPY EURCHF EURAUD EURCAD EURNZD GBPJPY GBPCHF GBPAUD GBPCAD GBPNZD AUDJPY AUDCHF AUDCAD AUDNZD CADJPY CADCHF CHFJPY NZDJPY NZDCHF NZDCAD XAUUSD XAGUSD').split(' ')
  .map(n=>({s:'bq:'+n,n,d:(BQCUR[n.slice(0,3)]||n.slice(0,3))+' / '+(BQCUR[n.slice(3)]||n.slice(3))+' · Biquote (MT5 feed)',fx:1,m:/^XA/.test(n)?1:0}));
@@ -842,9 +844,9 @@ async function bqRefresh(sym){
 async function bqHist(older){
  const tf=cfg.tf,sym=bqSym(cfg.sym),gen=feedGen,arr=S.hist[tf];
  if(S.hLoading)return;if(!BQIV[tf]){S.hist[tf]=S.hist[tf]||[];return}
- if(older&&!isFUT(cfg.sym)&&!isFX21(cfg.sym)){S.hDone[tf]=true;return}      /* the free forex feed keeps a fixed rolling window, there is nothing older to load */
+ if(older&&!bqExt(cfg.sym)){S.hDone[tf]=true;return}      /* the free forex feed keeps a fixed rolling window, there is nothing older to load */
  S.hLoading=true;
- try{if(older){const k=await bqBars(sym,BQIV[tf],1000,arr[0].t-1);if(gen!==feedGen)return;if(!k.length)S.hDone[tf]=true;else S.hist[tf]=k.map(bqBar).filter(b=>b.t<arr[0].t).concat(arr);S.aggDirty=S.dirty=true;return}const k=await bqBars(sym,BQIV[tf],1000);if(gen!==feedGen)return;S.hist[tf]=k.map(bqBar);S.hDone[tf]=!isFUT(cfg.sym)&&!isFX21(cfg.sym);S.aggDirty=S.dirty=true}
+ try{if(older){const k=await bqBars(sym,BQIV[tf],1000,arr[0].t-1);if(gen!==feedGen)return;if(!k.length)S.hDone[tf]=true;else S.hist[tf]=k.map(bqBar).filter(b=>b.t<arr[0].t).concat(arr);S.aggDirty=S.dirty=true;return}const k=await bqBars(sym,BQIV[tf],1000);if(gen!==feedGen)return;S.hist[tf]=k.map(bqBar);S.hDone[tf]=!bqExt(cfg.sym);S.aggDirty=S.dirty=true}
  catch(e){console.warn(e);S.hist[tf]=[];S.hDone[tf]=true}
  finally{if(gen===feedGen)S.hLoading=false}
 }
@@ -959,7 +961,7 @@ async function dvHistory(gen,sym){
 }
 /* live: every tick becomes one tick-volume "trade". A silent socket is rebuilt on its own */
 async function dvTicks(gen,sym){
- let prev=null;const inf=dvInfo(cfg.sym)||{},mk=inf.mk,quiet=inf.o===0?Infinity:mk==='syn'?15000:60000;if(inf.o===0)setStatus('wait','Market closed \u00b7 last price');
+ let prev=null;const inf=dvInfo(cfg.sym)||{},mk=inf.mk,quiet=mk==='syn'?15000:60000;/* the list's open/closed flag is only a snapshot from when the list loaded: never trust it, ticks decide */
  dvLive={sym,fn:t=>{if(gen!==feedGen)return;const p=+t.quote;if(!(p>0))return;lastMsg=Date.now();if(dvState!=='LIVE · Deriv'){dvState='LIVE · Deriv';setStatus('live',dvState)}
    const now=Date.now();addTrade({id:now*1000+((dvSeq++)%1000),t:now,p,q:1,m:prev!==null&&p<prev});prev=p}};
  try{const ws=await dvConn();if(gen!==feedGen)return;ws.send(JSON.stringify({ticks:sym,subscribe:1}))}catch(e){if(gen===feedGen)setTimeout(()=>{if(gen===feedGen)dvTicks(gen,sym)},4000);return}
@@ -1048,7 +1050,7 @@ if(pushOn()&&pushKey())setTimeout(()=>pushReg(true),4000);
 function pushSyncSoon(){clearTimeout(pushT);pushT=setTimeout(pushSync,1200)}
 async function pushSync(){
  const chat=pushKey();if(!chat)return;
- try{const r=await fetch(pushBase()+'/api/alerts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat,tz:TZH(),alerts:AL.l.filter(a=>a.active&&((isBQ(a.sym)||isDV(a.sym))?['px','time'].includes(a.type):(['px','whale','time','close','delta'].includes(a.type)||(a.type==='lvl'&&['pdh','pdl','pdc','dop'].includes(a.lv))))).map(a=>({id:a.id,sym:a.sym,type:a.type,val:a.val,dir:a.dir,side:a.side,once:a.once,active:true,name:a.name||'',hhmm:a.hhmm,label:a.label,tf:a.tf||cfg.tf,lv:a.lv}))})});
+ try{const r=await fetch(pushBase()+'/api/alerts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat,tz:TZH(),alerts:AL.l.filter(a=>a.active&&((isBQ(a.sym)||isDV(a.sym))?['px','time'].includes(a.type):(['px','whale','time','close','delta'].includes(a.type)||(a.type==='lvl'&&['pdh','pdl','pdc','dop'].includes(a.lv))))).map(a=>({id:a.id,sym:a.sym,type:a.type,val:a.val,dir:a.dir,side:a.side,once:a.once,active:true,name:a.name||'',hhmm:a.hhmm,label:a.label,tf:a.tf||cfg.tf,lv:a.lv})).concat(AL.l.filter(a=>a.active&&a.type==='st'&&salSrv(a.stId,a.ev,a.sym)).map(a=>{const x=a.stId==='stXv';return{id:a.id+'o',sym:a.sym,type:'orb',val:+(x?cfg.xoM:cfg.orbM)||15,dir:a.ev==='orbSet'?'set':'any',once:false,active:true,name:a.name||'',tf:a.tf||cfg.tf,ses:x?cfg.xoS:cfg.orbS,win:x?cfg.xoW:cfg.orbW}}))})});
   const j=await r.json();pushMsg=j.ok?`Synced ${j.n} alert${j.n===1?'':'s'} to the server${(()=>{const tot=AL.l.filter(q=>q.active).length-j.n;return tot>0?` · ${tot} stay in-app only (Deriv/Biquote non-price alerts, signals, S/R, POC/VAH/VAL/VWAP levels): these only ring while the app is open`:''})()}`:'Sync failed';}catch(e){pushMsg='Could not reach the collector'}
  if($('#al')&&$('#al').classList.contains('on')&&alTab==='push')alRender();
 }
@@ -1727,6 +1729,7 @@ function tpoOne(c,G,xT,y,t,cur){
  const LT=cfg.tpoLet!==false;let fs=clamp(rp*.86,3,22),cw=LT?fs*.74:clamp(rp*1.02,4,15),ml=1,lmn=1e9,lmx=0;for(const a of t.rows.values())for(const v of a){if(v<lmn)lmn=v;if(v>lmx)lmx=v}for(const a of t.rows.values())ml=Math.max(ml,a.length);
  const wMax=ml*cw;
  if(cfg.va){c.fillStyle='rgba(124,92,255,.08)';c.fillRect(x0,y((t.vah+1)*R),wMax+20,(t.vah-t.val+1)*rp)}
+ if(cfg.tpoVaLn!==false){c.save();c.setLineDash([1.5,3]);c.lineWidth=.8;c.strokeStyle='rgba(138,180,255,.75)';c.fillStyle='rgba(138,180,255,.9)';c.font='600 8px '+MONO;c.textBaseline='bottom';c.textAlign='right';for(const [pp,lb] of [[(t.vah+1)*R,'VAH'],[t.val*R,'VAL']]){const yy=Math.round(y(pp))+.5;if(yy<G.pT||yy>G.pB)continue;c.beginPath();c.moveTo(x0,yy);c.lineTo(xe,yy);c.stroke();c.fillText(lb+' '+fpx(pp),xe-3,yy-1)}c.restore()}
  const MK=cfg.tpoMarks!==false,PCL=cfg.tpoClr!=='va',mxI=Math.max(1,t.per.length-1);c.textBaseline='middle';c.textAlign='left';
  for(const[k,a]of t.rows){
   const yt=y((k+1)*R);if(yt>G.pB||yt+rp<G.pT)continue;const inVA=k>=t.val&&k<=t.vah;
@@ -2310,7 +2313,7 @@ $('#tabs').addEventListener('click',e=>{
 function sbarUpdate(){
  const el=$('#sbar');if(!el||getComputedStyle(el).display==='none')return;
  const d=new Date(),p2=v=>String(v).padStart(2,'0'),live=S.feed==='live',m=S.mouse&&S.inv?S.inv(S.mouse.y):null;
- el.innerHTML=`<span><b>${symBase(cfg.sym)}</b> ${cfg.tf} · ${MODENAME[cfg.mode]}</span><span>ROW <b>${S.row}</b></span><span>BARS <b>${S.bars.length}</b></span><span>SRC <b>${(()=>{try{return wlKind(cfg.sym)+(isFX21(cfg.sym)?' · history FXCM':'')}catch(e){return ''}})()}</b></span>${m?`<span>CURSOR <b>${fpx(m)}</b></span>`:''}${S.rp!=null?'<span style="color:var(--ac)">REPLAY</span>':''}<span class="g"></span><span>${TZN()} <b>${hms(Date.now())}</b></span>`;
+ el.innerHTML=`<span><b>${symBase(cfg.sym)}</b> ${cfg.tf} · ${MODENAME[cfg.mode]}</span><span>ROW <b>${S.row}</b></span><span>BARS <b>${S.bars.length}</b></span><span>SRC <b>${(()=>{try{return wlKind(cfg.sym)+(isFX21(cfg.sym)?' · history FXCM':isYFX(cfg.sym)?' · history Yahoo':'')}catch(e){return ''}})()}</b></span>${m?`<span>CURSOR <b>${fpx(m)}</b></span>`:''}${S.rp!=null?'<span style="color:var(--ac)">REPLAY</span>':''}<span class="g"></span><span>${TZN()} <b>${hms(Date.now())}</b></span>`;
 }
 
 /* ---------------- symbol search sheet ---------------- */
@@ -2659,7 +2662,7 @@ Object.assign(FD,{
  pfNodes:{t:'sel',k:'pfNodes',l:'Volume nodes',o:[['none','None'],['hvn','High volume nodes'],['lvn','Low volume nodes'],['both','Both']]},pfNodeS:{t:'num',k:'pfNodeS',l:'Node sensitivity (rows)',min:1,max:8,step:1},
  pfDots:{t:'chk',k:'pfDots',l:'Trade dots (whale prints per price)'},pfSum:{t:'chk',k:'pfSum',l:'Summary (delta, volume, max / min delta)'},
  tpoBody:{t:'chk',k:'tpoBody',l:'TPO letters and boxes (off = levels only)'},tpoClr:{t:'sel',k:'tpoClr',l:'TPO colours',o:[['period','By period (light to strong)'],['va','Value area highlight']]},
- anchMin:{t:'num',k:'anchMin',l:'Custom anchor length (minutes)',min:1,max:10080,step:1},tpoMarks:{t:'chk',k:'tpoMarks',l:'Initial balance, open / close, single prints'},absLines:{t:'chk',k:'absLines',l:'Defended-level lines on chart'},
+ anchMin:{t:'num',k:'anchMin',l:'Custom anchor length (minutes)',min:1,max:10080,step:1},tpoMarks:{t:'chk',k:'tpoMarks',l:'Initial balance, open / close, single prints'},tpoVaLn:{t:'chk',k:'tpoVaLn',l:'Thin dotted VAH / VAL lines across each profile'},absLines:{t:'chk',k:'absLines',l:'Defended-level lines on chart'},
  zz:{t:'chk',k:'zz',l:'ZigZag'},zzD:{t:'num',k:'zzD',l:'ZigZag depth',min:2,max:100,step:1},zzV:{t:'num',k:'zzV',l:'ZigZag deviation (points)',min:1,max:5000,step:1},zzB:{t:'num',k:'zzB',l:'ZigZag backstep',min:1,max:20,step:1},
  seam:{t:'chk',k:'seam',l:'Seamless candles (open = previous close)'},keepDraw:{t:'chk',k:'keepDraw',l:'Keep drawing tool active'},grid:{t:'chk',k:'grid',l:'Grid lines'},
  vol:{t:'chk',k:'vol',l:'Volume pane'},read:{t:'chk',k:'read',l:'Order Flow Read badge'},sigOn:{t:'chk',k:'sigOn',l:'Edge signals on chart'},heat:{t:'chk',k:'heat',l:'Liquidity trail (live depth)'},
@@ -2670,7 +2673,7 @@ Object.assign(FD,{
 const TABS2={
  chart:['#Candles & chart','seam','cd','grid','wm','vol','#Panes','cvd','cvdAnch','cvdStyle','#Sessions','sess','sessH','nyOff','#Theme','@themes','upC','dnC'],
  footprint:['#Cells','fpCandle','cell','unit','rowAuto','row','volMin','gradient','autoText','textC','#Order flow','imb','imbR','stk','bubbles','bubA','#History','hist'],
- tpo:['#Market Profile','tpoAnch','anchMin','tpoDays','tpoMin','tpoN','tpoBody','tpoLet','tpoClr','tpoMarks','#Value area','va','vaPct','poc','sessH'],
+ tpo:['#Market Profile','tpoAnch','anchMin','tpoDays','tpoMin','tpoN','tpoBody','tpoLet','tpoClr','tpoMarks','#Value area','va','tpoVaLn','vaPct','poc','sessH'],
  abs:['#General','prof','pfType','pfAlign','profScope','#Display','pfWidth','pfNorm','pfNums','pfFont','pfGap','#Imbalance','pfImb','pfImbR','pfImbMin','#HVN / LVN','pfNodes','pfNodeS','#Profile','va','vaPct','poc','volProf','#Trade dots','pfDots','#Summary','pfSum','#Defended levels','absLines'],
  flow:['#Edge','sigOn','read','heat','#Alerts','alerts','alertUsd'],
  whales:['#Whales','big','bigSz','bigQty','bigUsd','bigPct','bigSide','bigDays'],
@@ -3757,6 +3760,7 @@ let STCV=0;{const _sv=save;save=function(){STCV++;return _sv.apply(this,argument
 /* trade manager: break-even + trailing stop. Used by strategies that set s.trail / s.beR on a signal */
 const _stSim0=stSim;
 stSim=function(B,s,mx){
+ mx=s.mx||mx;
  if(!s.trail&&!s.beR)return _stSim0(B,s,mx);
  mx=mx||600;const risk=Math.abs(s.e-s.sl)||1e-9,d=s.dir;let sl=s.sl,ext=s.e,moved=false;s.res='OPEN';s.r=0;s.j=-1;s.path=[];
  for(let j=s.i+1;j<B.length&&j<=s.i+mx;j++){const b=B[j];
@@ -3880,11 +3884,11 @@ function gexBuild(arr){const now=Date.now(),opts=[];let spot=0,ns=1e18;
   if(!(T>0)||!(iv>0)||!(oi>0)||!(K>0))continue;opts.push({K,T,iv,oi,c:p[3]==='C',d:T*365});if(o.underlying_price&&exp-now<ns){ns=exp-now;spot=+o.underlying_price}}
  return{opts,spot,t:now}}
 function gexCalc(g){const mx=+cfg.gexE||0,sp=g.spot,list=g.opts.filter(o=>!mx||o.d<=mx);if(!list.length||!(sp>0))return null;
- const by={};let net=0;for(const o of list){const v=gxG(sp,o.K,o.iv,o.T)*o.oi*sp*sp*.01*(o.c?1:-1);const k=o.K;(by[k]||(by[k]={K:k,c:0,p:0}));if(o.c)by[k].c+=v;else by[k].p+=-v;net+=v}
+ const by={};let net=0,gross=0;for(const o of list){const v=gxG(sp,o.K,o.iv,o.T)*o.oi*sp*sp*.01*(o.c?1:-1);gross+=Math.abs(v);const k=o.K;(by[k]||(by[k]={K:k,c:0,p:0}));if(o.c)by[k].c+=v;else by[k].p+=-v;net+=v}
  const rows=Object.values(by).sort((a,b)=>a.K-b.K);let cw=null,pw=null;for(const r of rows){if(r.K>=sp*.7&&r.K<=sp*1.3){if(!cw||r.c>cw.c)cw=r;if(!pw||r.p>pw.p)pw=r}}
  const net1=S1=>{let t=0;for(const o of list)t+=gxG(S1,o.K,o.iv,o.T)*o.oi*S1*S1*.01*(o.c?1:-1);return t};
  let flip=null,pv=null,bd=1e18;for(let k=-25;k<=25;k++){const S1=sp*(1+k*.01),v=net1(S1);if(pv&&(pv.v<0)!==(v<0)){const f=pv.v/(pv.v-v),fl=pv.S+(S1-pv.S)*f;if(Math.abs(fl-sp)<bd){bd=Math.abs(fl-sp);flip=fl}}pv={S:S1,v}}
- return{rows,net,cw,pw,flip,spot:sp,t:g.t,n:list.length}}
+ return{rows,net,gross,cw,pw,flip,spot:sp,t:g.t,n:list.length}}
 function gexLoad(cur){const g=GEX[cur]||(GEX[cur]={t:0,busy:false,err:null});if(g.busy||Date.now()-g.t<3e5)return;g.busy=true;g.t=Date.now()-2.7e5;
  const ac=new AbortController(),to=setTimeout(()=>ac.abort(),15000);
  fetch('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency='+cur+'&kind=option',{signal:ac.signal}).then(r=>r.json()).then(j=>{if(!j||!Array.isArray(j.result))throw new Error('no data');g.raw=gexBuild(j.result);g.err=null;g.t=Date.now();g.calc=null}).catch(e=>{g.err=String(e&&e.message||e)}).finally(()=>{clearTimeout(to);g.busy=false;S.dirty=true})}
@@ -3906,7 +3910,7 @@ function drawGex(c,G,m,xOf,y,bw,B,R,i0,i1){if(!R)return;if(R.bad){stPanel(c,G,'G
    near.forEach((r,k)=>{const yy=y0+rh*(k+1)+5,cx=x+w/2,bwid=(w/2-60);c.fillStyle='rgba(25,240,200,.55)';c.fillRect(cx+24,yy-4,r.c/mx*bwid,8);c.fillStyle='rgba(255,61,139,.6)';c.fillRect(cx-24-r.p/mx*bwid,yy-4,r.p/mx*bwid,8);c.font='700 8.5px '+MONO;c.fillStyle=Math.abs(r.K-last)<step?'#ffd60a':'#e6ecf7';c.textAlign='center';c.fillText(fpx(r.K),cx,yy);
     c.font='600 7.5px '+MONO;c.fillStyle='#9fb0cf';c.textAlign='right';if(r.c>0)c.fillText(gxM(r.c),x+w-4,yy);c.textAlign='left';if(r.p>0)c.fillText(gxM(r.p),x+4,yy)});c.textAlign='left'}}
  c.restore();
- stPanel(c,G,'GAMMA EXPOSURE · '+R.cur,'#4de1ff',[['Net GEX',gxM(R.net)+' / 1%',R.net>=0?'#19f0c8':'#ff6fa5'],['Regime',R.net>=0?'positive · dampens moves':'negative · amplifies moves',R.net>=0?'#19f0c8':'#ff6fa5'],['Call wall',R.cw?fpx(R.cw.K):'—'],['Put wall',R.pw?fpx(R.pw.K):'—'],['Gamma flip',R.flip?fpx(R.flip):'—']],null,'Estimate: calls +, puts − (dealer view). Deribit, free.')}
+ stPanel(c,G,'GAMMA EXPOSURE · '+R.cur,'#4de1ff',[['Net GEX',gxM(R.net)+' / 1%',R.net>=0?'#19f0c8':'#ff6fa5'],(()=>{const q=R.gross>0?Math.abs(R.net)/R.gross*100:0,L=q<10?'WEAK':q<25?'MEDIUM':'STRONG';return['Strength',q.toFixed(0)+'% of total · '+L,L==='WEAK'?'#ffb347':L==='MEDIUM'?'#e6ecf7':'#19f0c8']})(),['Regime',R.net>=0?'positive · dampens moves':'negative · amplifies moves',R.net>=0?'#19f0c8':'#ff6fa5'],['Call wall',R.cw?fpx(R.cw.K):'—'],['Put wall',R.pw?fpx(R.pw.K):'—'],['Gamma flip',R.flip?fpx(R.flip)+' ('+((R.flip-R.spot)/R.spot*100>=0?'+':'')+((R.flip-R.spot)/R.spot*100).toFixed(1)+'%)':'—']],null,'Estimate: calls +, puts − (dealer view). Deribit, free.')}
 
 /* ---------- registration ---------- */
 STR.stBk={calc:calcBk,draw:drawBk};STR.stXv={calc:calcXv,draw:drawXv};STR.stGex={calc:calcGex,draw:drawGex};
@@ -3995,11 +3999,83 @@ async function edgeTick(){if(EF.busy||S.hLoading||S.rp!=null||!S.rest||!S.bars||
 setInterval(()=>{try{edgeTick()}catch(e){}},1500);
 {const t=TABS2.stLab;if(t&&t.indexOf('stSweep')<0)t.push('stSweep','stSweepShow')}
 if(!cfg.xvMg2){cfg.xvMode='merge';cfg.xvMg2=1;try{save()}catch(e){}}
+/* ---------- XEROVANT: opening range breakout, confirmed by delta momentum + CVD (momentum only when there is no real buy/sell data) ---------- */
+function xoStart(d){const m=cfg.xoS||'ny';if(m==='ny')return d+(usDst(d)?13.5:14.5)*36e5;if(m==='ldn')return d+(euDst(d)?7:8)*36e5;return d}
+function xoZ(arr,mP){const n=arr.length,k=2/(mP+1),z=new Float64Array(n),sm=new Float64Array(n);let e=0,s1=0,s2=0;const ZL=100;
+ for(let i=0;i<n;i++){e=i?arr[i]*k+e*(1-k):arr[i];sm[i]=e;s1+=e;s2+=e*e;if(i>=ZL){const o=sm[i-ZL];s1-=o;s2-=o*o}const m=Math.min(i+1,ZL),mean=s1/m,vr=s2/m-mean*mean;z[i]=i>=30&&vr>1e-12?(e-mean)/Math.sqrt(vr):0}return z}
+function flReal(b){return b.v>0&&b.buy!==b.sell}
+function xoCalc(B){const n=B.length;if(n<60)return null;const tf=TF[cfg.tf]||6e4,om=+cfg.xoM||15;if(tf>om*6e4)return{bad:'Opening range needs a chart of '+om+'m or lower. Pick a smaller timeframe or a longer range.'};
+ const at=stAtr(B,14),rr=+cfg.xoRR||2,slm=cfg.xoSl||'opp',win=(+cfg.xoW||4)*36e5,minF=+cfg.xoMin||.05,maxF=+cfg.xoMax||.6,zMin=+cfg.xoZ||1,mP=Math.max(1,+cfg.xoMp||3),vm=+cfg.xoVol,vmul=isNaN(vm)?1:vm,ext=+cfg.xoExt||1,be=+cfg.xoBe,trail=cfg.xoEx==='trail',trm=+cfg.xoTr||2.5,onlyMom=cfg.xoCf==='mom',endX=cfg.xoEnd!==false,useVw=!!cfg.xoVw;
+ const real=new Uint8Array(n),rc=new Int32Array(n+1),dr=new Float64Array(n),pm=new Float64Array(n),cv=new Float64Array(n),vs=new Float64Array(n+1);let run=0;
+ for(let i=0;i<n;i++){const b=B[i];real[i]=flReal(b)?1:0;rc[i+1]=rc[i]+real[i];const d=real[i]?b.buy-b.sell:0;dr[i]=real[i]&&b.v>0?d/b.v:0;run+=d;cv[i]=run;pm[i]=at[i]>0?(b.c-b.o)/at[i]:0;vs[i+1]=vs[i]+(b.v||0)}
+ const zD=xoZ(dr,mP),zP=xoZ(pm,mP),okW=i=>(rc[i+1]-rc[Math.max(0,i-59)])>=.9*Math.min(60,i+1),cvdNow=!onlyMom&&(rc[n]-rc[n-100])/100>=.85;
+ const dayRng={};for(const b of B){const d=Math.floor(b.t/864e5),r=dayRng[d]||(dayRng[d]={h:b.h,l:b.l});if(b.h>r.h)r.h=b.h;if(b.l<r.l)r.l=b.l}
+ const dk=Object.keys(dayRng).map(Number).sort((a,b)=>a-b),dA=d=>{const p=dk.filter(k=>k<d).slice(-10);return p.length<3?0:p.reduce((a,k)=>a+dayRng[k].h-dayRng[k].l,0)/p.length};
+ const list=[],days=[];let cur=null,pv=0,pvv=0;
+ for(let i=0;i<n;i++){const b=B[i],t=b.t,d=Math.floor(t/864e5),st=xoStart(d*864e5),end=st+om*6e4;
+  if(!cur||cur.d!==d){cur={d,st,end,wend:end+win,hi:-1e18,lo:1e18,rb:0,L:0,S:0,skip:0,da:dA(d),cvHi:-1e30,cvLo:1e30,sig:0};days.push(cur);pv=0;pvv=0}
+  if(t>=st){const tp=(b.h+b.l+b.c)/3*(b.v||1);pv+=tp;pvv+=(b.v||1)}
+  if(t>=st&&t<end){cur.hi=Math.max(cur.hi,b.h);cur.lo=Math.min(cur.lo,b.l);cur.rb++;cur.cvHi=Math.max(cur.cvHi,cv[i]);cur.cvLo=Math.min(cur.cvLo,cv[i])}
+  else if(t>=end&&t<cur.wend&&cur.rb>0){const ht=cur.hi-cur.lo,a=at[i];
+   if(cur.da&&(ht<minF*cur.da||ht>maxF*cur.da)){cur.skip=1}
+   else if(a>0&&!(cur.L&&cur.S)&&i<n-1){
+    const up=b.c>cur.hi,dn=b.c<cur.lo;let dir=0;if(up&&!cur.L&&b.c-cur.hi<=ext*ht)dir=1;else if(dn&&!cur.S&&cur.lo-b.c<=ext*ht)dir=-1;
+    if(dir){const cvd=!onlyMom&&okW(i),z=cvd?zD[i]:zP[i],va=(vs[i]-vs[Math.max(0,i-20)])/Math.min(20,i||1),rg=b.h-b.l||1e-9,pos=(b.c-b.l)/rg;
+     let ok=dir>0?(z>=zMin&&b.c>b.o&&pos>=.55):(z<=-zMin&&b.c<b.o&&pos<=.45);
+     if(ok&&cvd)ok=dir>0?cv[i]>cur.cvHi:cv[i]<cur.cvLo;
+     if(ok&&vmul>0&&va>0&&b.v<vmul*va)ok=false;
+     if(ok&&useVw&&pvv>0){const vw=pv/pvv;if(dir>0?b.c<vw:b.c>vw)ok=false}
+     if(ok){if(dir>0)cur.L=1;else cur.S=1;cur.sig++;
+      let sl=slm==='mid'?(cur.hi+cur.lo)/2:slm==='atr'?b.c-dir*(+cfg.xoAtr||1)*a:(dir>0?cur.lo:cur.hi);sl=dir>0?Math.min(sl,b.c-.3*a):Math.max(sl,b.c+.3*a);
+      const s=mkSig(i,dir,b.c,sl,rr,'XO');s.f=cvd?'range break + CVD + delta momentum':'range break + momentum';s.cvd=cvd;s.z=z;
+      if(be>0)s.beR=be;if(trail){s.trail=trm*a;s.trAfter=1;s.noTp=true}if(endX)s.mx=Math.max(2,Math.ceil((cur.wend-t)/tf));list.push(s)}}}}
+  if(t>=st&&t<cur.wend)if(cv[i]>cur.cvHi&&t>=end)cur.cvHi=cv[i];else if(cv[i]<cur.cvLo&&t>=end)cur.cvLo=cv[i]}
+ const sg=stFin(B,list),j=n-1,d=days[days.length-1],tdy=d&&d.d===Math.floor(B[j].t/864e5)?d:null,td=tdy&&tdy.rb>0?tdy:null,lastSig=sg.length?sg[sg.length-1]:null;
+ return{xo:true,sigs:sg,days:days.slice(-3).filter(x=>x.rb>0),today:td,cvdNow,zD:zD[j],zP:zP[j],cv:cv[j],drNow:dr[j],bias:lastSig&&td&&lastSig.i>=B.findIndex(b=>b.t>=td.end)?lastSig.dir:0,
+  nC:sg.filter(s=>s.cvd).length,nM:sg.filter(s=>!s.cvd).length,prop:xvProp(sg),zMin,e:B[j].c}}
+function xoDraw(c,G,m,xOf,y,bw,B,R,i0,i1){if(!R)return;if(R.bad){stPanel(c,G,'XEROVANT','#19f0c8',[['',R.bad,'#ffb347']]);return}
+ for(const d of R.days){const x0=m.xT(d.st),xe=m.xT(d.end),x1=Math.min(G.pX1,m.xT(d.wend)),ht=d.hi-d.lo;c.fillStyle='rgba(25,240,200,.09)';c.fillRect(x0,y(d.hi),xe-x0,y(d.lo)-y(d.hi));stLine(c,x0,x1,y(d.hi),'#19f0c8',1.3);stLine(c,x0,x1,y(d.lo),'#19f0c8',1.3);
+  if(x1>0){crtTag(c,Math.max(x0,2)+4,y(d.hi)-9,'ORH '+fpx(d.hi),'#19f0c8');crtTag(c,Math.max(x0,2)+4,y(d.lo)+9,'ORL '+fpx(d.lo),'#19f0c8')}}
+ for(const s of R.sigs.slice(-stN()))stTrailLine(c,xOf,y,bw,B,s,'#19f0c8');
+ stSigs(c,G,m,xOf,y,bw,B,R.sigs);const st=stStats(R.sigs),P=R.prop,rk=(+cfg.xvRisk||.5)+'%',d=R.today,nm={ny:'New York 9:30',ldn:'London 8:00',day:'Daily 00:00 UTC'}[cfg.xoS||'ny'];
+ const z=R.cvdNow?R.zD:R.zP,zc=Math.abs(z)>=R.zMin?(z>0?'#19f0c8':'#ff6fa5'):'#8e9ab2',now=Date.now();
+ let status='no range yet',scol='#8e9ab2';if(d){if(d.skip){status='range filtered';}else if(now<d.end){status='building range';scol='#ffd60a'}else if(now<d.wend){status='watching for a break'+(d.L?' · long taken':'')+(d.S?' · short taken':'');scol='#ffd60a'}else status='window closed'+(d.sig?' · '+d.sig+' trade'+(d.sig>1?'s':''):'')}
+ const cvTxt=!R.cvdNow?'n/a':!d?'–':R.cv>d.cvHi?'above range high':R.cv<d.cvLo?'below range low':'inside range';
+ stPanel(c,G,'XEROVANT · OPENING RANGE','#19f0c8',[
+  ['Session',nm+' · '+(+cfg.xoM||15)+'m range'],
+  ['Today',status,scol],
+  ['Confirmation',R.cvdNow?'CVD + delta momentum':'momentum only','#8e9ab2'],
+  [R.cvdNow?'Delta momentum':'Momentum',(z>=0?'+':'')+z.toFixed(1)+' σ',zc],
+  ['CVD vs range',cvTxt,R.cvdNow?(cvTxt==='above range high'?'#19f0c8':cvTxt==='below range low'?'#ff6fa5':'#8e9ab2'):'#8e9ab2'],
+  ['Trades by type','CVD '+R.nC+' · momentum only '+R.nM],
+  ['Risk',rk+' · '+(cfg.xoEx==='trail'?'trailing stop':(cfg.xoRR||2)+'R target')],
+  ['Challenge tries',P.tries?P.pass.toFixed(0)+'% pass · '+P.breach.toFixed(0)+'% breach':'no trades',P.pass>P.breach&&P.net>0?'#19f0c8':'#ff6fa5'],
+  ['Whole history',(P.net>=0?'+':'')+P.net.toFixed(1)+'% at '+rk+' risk',P.net>0?'#19f0c8':'#ff6fa5']],st,'Close beyond the range + flow. One long, one short a session.')}
+STR.stXv={calc:xoCalc,draw:xoDraw};
+{const N=(k,l,mn,st)=>FD[k]={t:'num',k,l,min:mn,step:st||1};
+ FD.xoS={t:'sel',k:'xoS',l:'Session',o:[['ny','New York 9:30 (auto DST)'],['ldn','London 8:00 (auto DST)'],['day','Daily open 00:00 UTC (crypto)']]};
+ FD.xoM={t:'sel',k:'xoM',l:'Opening range length',o:[['5','5 minutes'],['15','15 minutes'],['30','30 minutes'],['60','60 minutes']]};
+ N('xoW','Trade window after the range (hours)',.5,.5);
+ FD.xoCf={t:'sel',k:'xoCf',l:'Confirmation',o:[['auto','CVD + delta momentum, momentum only if no real buy/sell data'],['mom','Momentum only (ignore CVD)']]};
+ N('xoZ','Momentum trigger (σ above normal)',.25,.25);N('xoMp','Momentum smoothing (bars)',1,1);N('xoVol','Minimum breakout volume (× average, 0 = off)',0,.1);N('xoExt','Skip if price is already this far past the range (× range)',.25,.25);
+ FD.xoVw={t:'chk',k:'xoVw',l:'Longs only above VWAP, shorts only below'};
+ FD.xoSl={t:'sel',k:'xoSl',l:'Stop',o:[['opp','Other side of the range'],['mid','Middle of the range'],['atr','ATR from entry']]};N('xoAtr','ATR stop (× ATR)',.25,.25);
+ N('xoRR','Target (× risk)',.5,.25);N('xoBe','Move stop to break-even at (R, 0 = off)',0,.25);
+ FD.xoEx={t:'sel',k:'xoEx',l:'Exit',o:[['rr','Fixed target'],['trail','Trailing stop (no fixed target)']]};N('xoTr','Trailing stop (× ATR, starts after +1R)',.5,.5);
+ FD.xoEnd={t:'chk',k:'xoEnd',l:'Close the trade at the end of the trade window'};
+ N('xoMin','Skip ranges smaller than (× 10-day average daily range)',0,.01);N('xoMax','Skip ranges larger than (× 10-day average daily range)',.1,.05);
+ const old=TABS2.stXv||[],keep=['stCost','stMinT','stXvDeep'].filter(x=>old.indexOf(x)>=0);
+ TABS2.stXv=['#General','stXv','stInfo'].concat(keep,['stN','#Opening range','xoS','xoM','xoW','xoMin','xoMax','#Flow confirmation','xoCf','xoZ','xoMp','xoVol','xoVw','xoExt','#Stop and exit','xoSl','xoAtr','xoRR','xoBe','xoEx','xoTr','xoEnd','#Challenge simulator','xvRisk','xvDay','xvDD','xvTgt','#Trade plan on chart','stXvE','stXvS','stXvT']);
+ FD.stXv={t:'chk',k:'stXv',l:'Show XEROVANT strategy'};
+ const nd={xoS:'ny',xoM:'15',xoW:4,xoCf:'auto',xoZ:1,xoMp:3,xoVol:1,xoExt:1,xoVw:false,xoSl:'opp',xoAtr:1,xoRR:2,xoBe:0,xoEx:'rr',xoTr:2.5,xoEnd:true,xoMin:.05,xoMax:.6};Object.assign(DEF,nd);for(const k in nd)if(cfg[k]===undefined)cfg[k]=nd[k];
+ for(const r of IXI)if(r[1]==='stXv'){r[3]='Opening range breakout confirmed by delta momentum and CVD (momentum only when there is no real buy/sell data)'}
+ IXKW.stXv='xerovant opening range breakout orb cvd delta momentum order flow session new york london prop firm challenge';
+ if(!cfg.xvOrb){cfg.xvMode='orb';cfg.xvOrb=1;try{save()}catch(e){}}}
 /* ================= sal · strategy alerts: every strategy can alert on the things it is built around ================= */
 ALT.st='Strategy';
 const SALE={_g:[['entry','New trade signal'],['exit','Trade closed (target, stop or trail)']],
  stRg:[['rgForm','Range formed'],['rgUp','Range broken above'],['rgDn','Range broken below']],
- stBk:[['boxForm','Tight range (box) formed']],stOrb:[['orbSet','Opening range set']],stXv:[['bias','Trend direction changed']],
+ stBk:[['boxForm','Tight range (box) formed']],stOrb:[['orbSet','Opening range set']],stXv:[['orbSet','Opening range set'],['bias','Breakout confirmed by flow (long or short)']],
  crt:[['c2w','C2 sweep started (watch)'],['c2d','C2 formed and closed back inside']]};
 const SALC={};
 function salV(id,B){const n=B.length,k=n+'|'+B[n-2].t+'|'+STCV+'|'+cfg.sym+'|'+cfg.tf;let c=SALC[id];if(c&&c.k===k)return c.v;let v=null;try{v=STR[id].calc(B.slice(0,n-1))}catch(e){}SALC[id]={k,v};return v}
@@ -4009,7 +4085,7 @@ function salEval(a){const B=S.bars,n=B.length;if(n<60)return null;const id=a.stI
   const f=ev==='c2w'?res.find(r=>r.i===L-1&&(r.st==='WATCH'||r.st==='FORMING')):res.find(r=>r.i===L-2&&r.st!=='FAILED');
   if(f){const k=(ev==='c2w'?'w':'d')+f.c2.t+f.dir;if(fresh(k)){push(k);if(!first)msg=(ev==='c2w'?'C2 sweep started · ':'C2 formed · ')+f.dir.toUpperCase()+' setup · C1 '+fpx(f.c1.l)+' – '+fpx(f.c1.h)+' · swept '+fpx(f.ext)+' · HTF '+crtKey()}}
   if(first){a.base=true;a._d=true}return msg}
- const bt=B[n-2].t;if(a.bt===bt&&a.base)return null;const v=salV(id,B);a.bt=bt;a._d=true;if(!v){return null}const m=n-2;
+ const bt=B[n-2].t;if(a.bt===bt&&a.base)return null;a._gap=a.bt?(bt-a.bt)/(TF[cfg.tf]||6e4):0;a._pbt=a.bt;const v=salV(id,B);a.bt=bt;a._d=true;if(!v){return null}const m=n-2;
  if(ev==='entry'||ev==='exit'){const sg=v.sigs||[];for(const s of sg){if(ev==='entry'&&s.i>=m-1){const k='e'+B[s.i].t+s.dir;if(fresh(k)){push(k);if(!first)msg=(s.dir>0?'BUY ':'SELL ')+nm+' @ '+fpx(s.e)+' · SL '+fpx(s.sl)+(s.noTp||s.trail?' · trailing stop':' · TP '+fpx(s.tp))+' · '+tf}}
    if(ev==='exit'&&s.j>=m-1&&s.res&&s.res!=='OPEN'&&s.res!=='EXP'){const k='x'+B[s.j].t+s.i;if(fresh(k)){push(k);if(!first)msg=nm+' trade closed · '+s.res+' · '+(s.r>=0?'+':'')+s.r.toFixed(2)+'R · '+tf}}}}
  else if(ev==='rgForm'||ev==='rgUp'||ev==='rgDn'){const c=v.cur;if(c){const up=B[m].c>(c.hi+c.lo)/2;
@@ -4017,14 +4093,16 @@ function salEval(a){const B=S.bars,n=B.length;if(n<60)return null;const id=a.stI
    else{const hit=c.broken&&(ev==='rgUp'?up:!up);if(hit&&a.p0===false&&!first)msg='Range broken '+(up?'ABOVE ':'BELOW ')+fpx(up?c.hi:c.lo)+' · '+tf;a.p0=!!hit}}}
  else if(ev==='boxForm'){const L=v.live;if(L&&a.p0===false&&!first)msg='Tight range formed · '+fpx(L.lo)+' – '+fpx(L.hi)+' · BUY above, SELL below · '+tf;a.p0=!!L}
  else if(ev==='orbSet'){const d=v.days&&v.days[v.days.length-1];if(d&&Date.now()>=d.end){const k='o'+d.st;if(fresh(k)){push(k);if(!first)msg='Opening range set · high '+fpx(d.hi)+' · low '+fpx(d.lo)}}}
- else if(ev==='bias'){const b=v.bias;if(a.p0!=null&&a.p0!==b&&!first)msg='Trend now '+(b>0?'UP':b<0?'DOWN':'NONE')+' · '+tf;a.p0=b==null?0:b}
+ else if(ev==='bias'){const b=v.bias;if(a.p0!=null&&a.p0!==b&&!first)msg=(v.xo?'Breakout confirmed ':'Trend now ')+(b>0?'UP':b<0?'DOWN':'NONE')+' · '+tf;a.p0=b==null?0:b}
  a.base=true;return msg}
+function salPush(a,m){try{const c=pushChat();if(!c)return;fetch(pushBase()+'/api/tg/say',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat:c,text:(a.name?a.name+'\n':'')+m})}).catch(()=>{})}catch(e){}}
 function salTick(){alLoad();const here=AL.l.filter(a=>a.active&&a.type==='st'&&a.sym===cfg.sym&&a.tf===cfg.tf);if(!here.length||S.rp!=null)return;let dirty=false;
- for(const a of here){let m=null;try{m=salEval(a)}catch(e){}if(a._d){dirty=true;delete a._d}if(m){alSave();dirty=false;alFire(a,m)}}if(dirty)alSave()}
+ for(const a of here){let m=null;try{m=salEval(a)}catch(e){}if(a._d){dirty=true;delete a._d}if(m){const sn=(a._gap>3&&a._pbt)?'While the app was closed (since '+stWhen(a._pbt)+'): ':'';m=sn+m+' · candle '+stWhen(S.bars[S.bars.length-2].t);alSave();dirty=false;alFire(a,m);salPush(a,m)}}if(dirty)alSave()}
 setInterval(()=>{try{salTick()}catch(e){}},1500);
+function salSrv(id,ev,sym){return(id==='stXv'&&(ev==='orbSet'||ev==='bias')||id==='stOrb'&&ev==='orbSet')&&!isBQ(sym)&&!isDV(sym)&&!isHL(sym)}
 function salHtml(){const have=(id,ev)=>AL.l.some(a=>a.active&&a.type==='st'&&a.stId===id&&a.ev===ev&&a.sym===cfg.sym&&a.tf===cfg.tf);
- const blk=(id,name)=>{const evs=(SALE[id]||[]).concat(id==='crt'?[]:SALE._g);return`<div class="alsym">${name}</div><div class="alg w">${evs.map(e=>`<button class="alc ${have(id,e[0])?'on':''}" data-sta="${id}|${e[0]}">${e[1]}</button>`).join('')}</div>`};
- return`<div class="alnote">Tap to switch an alert on or off for <b>${symBase(cfg.sym)} · ${cfg.tf}</b>. Each one is checked when a candle closes (no repainting). The strategy does not need to be shown on the chart. The app must be open.</div>`+blk('crt','CRT (candle range theory)')+Object.keys(STR).filter(id=>id!=='stLab'&&id!=='stGex'&&id!=='stRsi'||id==='stRsi').filter(id=>id!=='stLab'&&id!=='stGex').map(id=>blk(id,TNAME[id]||id)).join('')}
+ const blk=(id,name)=>{const cl=e=>salSrv(id,e,cfg.sym)?' \u2601':'';const evs=(SALE[id]||[]).concat(id==='crt'?[]:SALE._g);return`<div class="alsym">${name}</div><div class="alg w">${evs.map(e=>`<button class="alc ${have(id,e[0])?'on':''}" data-sta="${id}|${e[0]}">${e[1]}${cl(e[0])}</button>`).join('')}</div>`};
+ return`<div class="alnote">Tap to switch an alert on or off for <b>${symBase(cfg.sym)} · ${cfg.tf}</b>. Each one is checked when a candle closes (no repainting), and the strategy does not need to be shown on the chart. Alerts marked \u2601 (opening range set / breakout on Binance coins) are also checked by the server, so they reach Telegram with the app closed. The others are checked while the app is open and are sent to Telegram too if you connected it (Alerts, Push tab).</div>`+blk('crt','CRT (candle range theory)')+Object.keys(STR).filter(id=>id!=='stLab'&&id!=='stGex'&&id!=='stRsi'||id==='stRsi').filter(id=>id!=='stLab'&&id!=='stGex').map(id=>blk(id,TNAME[id]||id)).join('')}
 {const _r=alRender;alRender=function(){const want=alTab;if(want==='str')alTab='his';_r();alTab=want;const el=$('#alb');if(!el)return;const bar=el.querySelector('.alt');if(!bar)return;bar.style.flexShrink='0';
   if(!bar.querySelector('[data-t="str"]')){const b=document.createElement('button');b.dataset.t='str';b.textContent='Strategy';bar.appendChild(b)}
   if(want==='str'){bar.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.t==='str'));while(bar.nextSibling)bar.nextSibling.remove();const d=document.createElement('div');d.style.flexShrink='0';d.innerHTML=salHtml();el.appendChild(d)}}}
@@ -4047,7 +4125,7 @@ document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest
 /* watchlist */
 const WLB={};let WLU=0,WLQ='';
 const wlClosed=s=>{if(!(isFX(s)||isBQ(s)||isHL(s)))return false;const n=new Date(),d=n.getUTCDay(),h=n.getUTCHours();return d===6||(d===5&&h>=22)||(d===0&&h<22)};
-const wlKind=s=>isDV(s)?'Deriv':isBQ(s)?(isFUT(s)?'Futures · delayed':isFX21(s)?'Forex · Biquote + FXCM history':'Forex · Biquote'):isFX(s)?'Forex':isHL(s)?'Hyperliquid':'Binance';
+const wlKind=s=>isDV(s)?'Deriv':isBQ(s)?(isFUT(s)?'Futures · delayed':isFX21(s)?'Forex · Biquote + FXCM history':isYFX(s)?'Forex · Biquote + Yahoo history':'Forex · Biquote'):isFX(s)?'Forex':isHL(s)?'Hyperliquid':'Binance';
 function wlChg(s){const m=s===cfg.sym?{p:S.price,ch:null}:(S.mon&&S.mon[s]);if(!m||!(m.p>0))return null;if(m.ch!=null)return{v:m.ch,tag:'24h'};if(WLB[s]==null)WLB[s]=m.p;return{v:(m.p/WLB[s]-1)*100,tag:'session'}}
 wlRender=function(){
  const d=xsMake('wls','Watchlists'),L=WL.lists,a=Math.min(WL.act,L.length-1),cur=L[a],sort=cur.sort||'man',q=WLQ.toLowerCase();
@@ -4177,7 +4255,7 @@ function pickBase(m,tf){if(tf==='1M')return feedIvs().includes('1d')?{k:'1d',bm:
 async function deepFetch(k,end){
  const ms=TF[k];
  if(S.rest==='DV'){const a=await dvBars(dvSym(cfg.sym),DVIV[k],1000,end?Math.floor(end/1000)-1:'latest');return a.map(dvBar)}
- if(S.rest==='BQ'){if(end&&!isFUT(cfg.sym)&&!isFX21(cfg.sym))return[];const a=await bqBars(bqSym(cfg.sym),BQIV[k],1000,end?end-1:0);return a.map(bqBar)}
+ if(S.rest==='BQ'){if(end&&!bqExt(cfg.sym))return[];const a=await bqBars(bqSym(cfg.sym),BQIV[k],1000,end?end-1:0);return a.map(bqBar)}
  if(S.rest==='HL'){const e=end?end-1:Date.now(),a=await hlCandles(cfg.sym,HLIV[k],e-1000*ms,e);return a.map(r=>({t:r.t,o:r.o,h:r.h,l:r.l,c:r.c,v:r.v,buy:r.v/2,sell:r.v/2,lv:new Map(),fp:false,mins:0}))}
  const q=end?`&endTime=${end-1}`:'',r=await jget(`${S.rest}/api/v3/klines?symbol=${cfg.sym}&interval=${k}&limit=1000${q}`);
  return r.map(x=>{const v=+x[5],b=+x[9];return{t:x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4],v,buy:b,sell:v-b,lv:new Map(),fp:false,mins:0}});
@@ -4321,7 +4399,7 @@ setInterval(()=>{
  function paintBg(){const b=cfg.cBg||'#04060c';document.documentElement.style.setProperty('--bg',b);document.body.style.background=b;const w=document.getElementById('cw');if(w)w.style.background=cfg.cBg?b:''}
  paintBg();
 }
-try{if(localStorage.getItem('xv_test')){window.XT=window.XT||{};Object.assign(window.XT,{WL:()=>WL,cfg:()=>cfg,alOpen:t=>alOpen(t),salTick:()=>salTick(),AL:()=>AL,csvLong:()=>csvLong(),TF,histLoad:o=>histLoad(o),aggregate:()=>aggregate(),draw:()=>draw(),tfPick:k=>tfPick(k),switchSym:s=>switchSym(s),setCfg:(k,v)=>setCfg(k,v),zd,TZN,hm,S,cfg:()=>cfg,STN,GEX,stSim,stSigs:()=>stN})}}catch(e){}
+try{if(localStorage.getItem('xv_test')){window.XT=window.XT||{};Object.assign(window.XT,{WL:()=>WL,cfg:()=>cfg,alOpen:t=>alOpen(t),salTick:()=>salTick(),pushSync:()=>pushSync(),AL:()=>AL,csvLong:()=>csvLong(),TF,histLoad:o=>histLoad(o),aggregate:()=>aggregate(),draw:()=>draw(),tfPick:k=>tfPick(k),switchSym:s=>switchSym(s),setCfg:(k,v)=>setCfg(k,v),zd,TZN,hm,S,cfg:()=>cfg,STN,GEX,stSim,stSigs:()=>stN})}}catch(e){}
 /* resume / back online: a Deriv or Hyperliquid pair that went quiet while the app was in the background is reconnected */
 {const wake=()=>{try{if(isHL(cfg.sym)&&Date.now()-lastMsg>45000)startFeed()}catch(e){}};
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()});window.addEventListener('online',wake)}
