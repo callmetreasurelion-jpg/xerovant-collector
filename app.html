@@ -4213,12 +4213,12 @@ STR.stC2={calc:c2Calc,draw:c2Draw};
  TABON.stC2='stC2';IXTAB.stC2='stC2';IXKW.stC2='crt 2.0 candle range theory bias timing order block sweep range objective';
  const nd={stC2:false,c2B:'1d',c2T:'4h',c2Tm:true,c2Em:true,c2Bd:.5,c2St:'e',c2Tg:'near',c2Rr:1.5,c2Fx:2,c2Be:0,c2Hr:24};Object.assign(DEF,nd);for(const k in nd)if(cfg[k]===undefined)cfg[k]=nd[k];
  IXI.push(['Strategies','stC2','CRT 2.0','Candle Range Theory: daily bias, 4H timing, 1H range and an order block entry',null,'#ffd60a'])}
-/* ---------- The 8AM Liquidity Reversal Model (8AM LRM) ----------
+/* ---------- APEX-8 Institutional Reversal Model ----------
    Mark the high and low of the 8am (New York) hour. Later in the morning price sweeps one side, ideally through a 1H/4H key level,
    closes back inside, then breaks structure the other way (order block / inverse FVG). Enter, stop behind the sweep, target the other 8am extreme. */
 function lrCalc(B){const n=B.length,tf=TF[cfg.tf]||6e4;if(n<80)return null;
  if(tf>18e5)return{bad:'The 8AM LRM needs a chart of 30 minutes or lower (15m or 5m works best, 1m is fine).'};
- const at=stAtr(B,14),H0=+cfg.lrH===9?9:8,eH=+cfg.lrE||11,xH=+cfg.lrX||12,kl=cfg.lrKl!==false,tgm=cfg.lrTg||'opp',minRR=+cfg.lrRr||1.5,fx=+cfg.lrFx||2,bd=+cfg.lrBd||.45,be=+cfg.lrBe||0,sH=+cfg.lrS||9;
+ const at=stAtr(B,14),H0=+cfg.lrH===9?9:8,eH=+cfg.lrE||11,xH=+cfg.lrX||12,kl=cfg.lrKl!==false,tgm=cfg.lrTg||'opp',minRR=+cfg.lrRr||1.5,fx=+cfg.lrFx||2,bd=+cfg.lrBd||.45,be=+cfg.lrBe||0,sH=+cfg.lrS||9,rtm=cfg.lrRt!=='close',rtW=+cfg.lrW||12,msS=cfg.lrMs!==false;
  /* 1H swing highs/lows for key levels */
  const hb=[];let cu=null;for(const b of B){const k=Math.floor(b.t/36e5);if(!cu||cu.k!==k){cu={k,t:b.t,h:b.h,l:b.l};hb.push(cu)}else{if(b.h>cu.h)cu.h=b.h;if(b.l<cu.l)cu.l=b.l}}
  const swH=[],swL=[];for(let j=2;j<hb.length-2;j++){const x=hb[j];if(x.h>hb[j-1].h&&x.h>hb[j-2].h&&x.h>hb[j+1].h&&x.h>hb[j+2].h)swH.push({t:hb[j+2].t+36e5,v:x.h});if(x.l<hb[j-1].l&&x.l<hb[j-2].l&&x.l<hb[j+1].l&&x.l<hb[j+2].l)swL.push({t:hb[j+2].t+36e5,v:x.l})}
@@ -4237,23 +4237,33 @@ function lrCalc(B){const n=B.length,tf=TF[cfg.tf]||6e4;if(n<80)return null;
    if(!sw||i===swI&&false)continue;
    const dir=sw>0?-1:1,ext=sw>0?eHi:eLo,a=at[i];if(!(a>0)||i<=swI&&b.t-B[swI].t<tf*.5&&false)continue;
    const p=B[i-1],rg=b.h-b.l,inside=b.c<rh&&b.c>rl;if(!(rg>0)||!inside)continue;
-   const sbody=Math.abs(b.c-b.o)/rg>=bd&&(dir>0?b.c>b.o:b.c<b.o),brk=dir>0?b.c>p.h:b.c<p.l;if(!sbody||!brk)continue;
+   const sbody=Math.abs(b.c-b.o)/rg>=bd&&(dir>0?b.c>b.o:b.c<b.o),mv=(()=>{let v=dir>0?-1e18:1e18;for(let q=Math.max(eIx,i-8);q<i;q++){if(dir>0){if(B[q].h>v)v=B[q].h}else if(B[q].l<v)v=B[q].l}return v})(),brk=msS?(dir>0?b.c>mv:b.c<mv):(dir>0?b.c>p.h:b.c<p.l);if(!sbody||!brk)continue;
    if(hr0<sH||hr0>=xH)continue;
    let kv=null,kn='';{const at0=B[swI].t;if(dir>0){for(const q of swL)if(q.t<=at0&&at0-q.t<=48*36e5&&q.v<=rl&&ext<q.v&&(kv===null||q.v>kv)){kv=q.v;kn='1h Swing Low (Key Level)'}if(kv===null&&pd&&ext<pd.l){kv=pd.l;kn='Previous day low (Key Level)'}}else{for(const q of swH)if(q.t<=at0&&at0-q.t<=48*36e5&&q.v>=rh&&ext>q.v&&(kv===null||q.v<kv)){kv=q.v;kn='1h Swing High (Key Level)'}if(kv===null&&pd&&ext>pd.h){kv=pd.h;kn='Previous day high (Key Level)'}}}
    if(kl&&kv===null){info.state='sweep without a key level';continue}
    const e=b.c,stp=ext-dir*.1*a,risk=Math.abs(e-stp);if(!(risk>.25*a)||(dir>0?stp>=e:stp<=e))continue;
    const opp=dir>0?rh:rl;let tp;if(tgm==='rr')tp=e+dir*fx*risk;else{if(!(dir>0?opp>e:opp<e)||Math.abs(opp-e)/risk<minRR){info.state='no room to the other 8am extreme';continue}tp=opp}
-   const s=mkSig(i,dir,e,stp,Math.abs(tp-e)/risk,'LRM',tp);s.f='8AM LRM '+(dir>0?'long':'short')+' · swept 8am '+(sw>0?'high':'low')+' · target '+(tgm==='rr'?fx+'R':'other 8am extreme');
+   let s={};s.mss={i0:Math.max(eIx,i-8),v:mv};s.sw={i:eIx,v:ext};s.disp=i;s.f='APEX-8 '+(dir>0?'long':'short')+' · swept 8am '+(sw>0?'high':'low')+' · target '+(tgm==='rr'?fx+'R':'other 8am extreme');
    {const bk=t=>Math.floor(t/9e5),pb=bk(B[swI].t)-1;let cH=-1e18,cL=1e18,c0=-1;for(let q=swI;q>=Math.max(0,swI-60);q--){const k=bk(B[q].t);if(k===pb){c0=q;if(B[q].h>cH)cH=B[q].h;if(B[q].l<cL)cL=B[q].l}else if(k<pb)break}s.crt=c0>=0?{h:cH,l:cL,i0:c0}:null}
    s.kl=kv===null?null:{v:kv,n:kn,i0:Math.max(0,B.findIndex(x=>x.t>=B[swI].t-48*36e5))};
-   {let q=i-1;const lo=Math.max(0,(eIx<0?swI:eIx)-3);while(q>=lo&&!(dir>0?B[q].c<B[q].o:B[q].c>B[q].o))q--;s.ob=q>=lo?{i:q,o:B[q].o,h:B[q].h,l:B[q].l}:null}
+   s.mid=(rh+rl)/2;{let q=i-1;const lo=Math.max(0,(eIx<0?swI:eIx)-3);while(q>=lo&&!(dir>0?B[q].c<B[q].o:B[q].c>B[q].o))q--;s.ob=q>=lo?{i:q,o:B[q].o,c:B[q].c,h:B[q].h,l:B[q].l}:null}
    {let f=null;for(let k=Math.max(2,eIx<0?swI:eIx);k<i;k++){if(dir>0?B[k].h<B[k-2].l:B[k].l>B[k-2].h){const top=dir>0?B[k-2].l:B[k].l,bot=dir>0?B[k].h:B[k-2].h;for(let m2=k+1;m2<=i;m2++)if(dir>0?B[m2].c>top:B[m2].c<bot){f={i0:k-2,top,bot};break}}}s.ifvg=f}
    {let f=null;const te=B[i].t;for(const z of fv){if(z.t1>te)continue;if(dir>0?(z.up||z.bot<=e):(!z.up||z.top>=e))continue;let mit=false;for(let j=z.j+1;j<hb.length&&hb[j].t<te;j++){if(z.up?hb[j].l<=z.top:hb[j].h>=z.bot){mit=true;break}}if(mit)continue;if(!f||Math.abs((dir>0?z.bot:z.top)-e)<Math.abs((dir>0?f.bot:f.top)-e))f=z}s.f1h=f}
    s.o930=null;{const q=B.findIndex((x,ii)=>ii>=d.i0&&olHr(x.t)>=9.5&&olHr(x.t)<9.5+tf/36e5+.001);const q2=B.findIndex((x,ii)=>ii>=d.i0&&olHr(x.t)>=8.5&&olHr(x.t)<8.5+tf/36e5+.001);s.o930=q>=0&&q<=i?{i:q,v:B[q].o}:null;s.o830=q2>=0&&q2<=i?{i:q2,v:B[q2].o}:null}
+   {let ei=i,ee=e;const z=s.ifvg?{top:s.ifvg.top,bot:s.ifvg.bot}:s.ob?{top:Math.max(s.ob.o,s.ob.c),bot:Math.min(s.ob.o,s.ob.c)}:null;s.zone=z;
+    if(rtm){if(!z){info.state='unconfirmed: no valid OB or IFVG';continue}
+     const edge=dir>0?Math.min(z.top,b.c):Math.max(z.bot,b.c);let j=-1;
+     for(let q=i+1;q<=Math.min(d.i1,i+rtW);q++){const x=B[q];if(dir>0?x.l<=stp:x.h>=stp){info.state='invalidated before the retracement';break}if(dir>0?x.h>=opp:x.l<=opp){info.state='missed opportunity (target reached without a retracement)';break}if(dir>0?x.l<=edge:x.h>=edge){j=q;break}}
+     if(j<0){if(info.state.indexOf('missed')<0&&info.state.indexOf('invalidated')<0)info.state='confirmed, waiting for the retracement';continue}
+     ei=j;ee=dir>0?Math.min(edge,B[j].o):Math.max(edge,B[j].o)}
+    const rk2=Math.abs(ee-stp);if(!(rk2>.2*a)||(dir>0?stp>=ee:stp<=ee))continue;if(tgm!=='rr'&&Math.abs(tp-ee)/rk2<minRR){info.state='no room to the other 8am extreme';continue}
+    const tpF=tgm==='rr'?ee+dir*fx*rk2:tp;s.tp1=(dir>0?s.mid>ee:s.mid<ee)&&Math.abs(s.mid-ee)/rk2>=.8?s.mid:null;s.tp2=tpF;
+    {let fv2=null;if(dir>0){for(const q of swH)if(q.t<=B[i].t&&B[i].t-q.t<=48*36e5&&q.v>tpF&&(fv2===null||q.v<fv2))fv2=q.v}else{for(const q of swL)if(q.t<=B[i].t&&B[i].t-q.t<=48*36e5&&q.v<tpF&&(fv2===null||q.v>fv2))fv2=q.v}s.fin=fv2}
+    const S2=mkSig(ei,dir,ee,stp,Math.abs(tpF-ee)/rk2,'LRM',tpF);Object.assign(S2,s);s=S2;s.rt=ei>i}
    if(be>0)s.beR=be;const xe=Math.max(2,Math.round(((xH-hr0+24)%24*36e5-(olLoc(b.t)%36e5))/tf));s.mx=Math.max(2,xe);list.push(s);info.tr++;info.state=(dir>0?'long':'short')+' taken';done=1}}
  const sg=stFin(B,list),last=days.length?days[days.length-1]:null;
  return{lr:true,sigs:sg,days,last,H0,eH,xH,e:B[n-1].c,nL:sg.filter(s=>s.dir>0).length,nS:sg.filter(s=>s.dir<0).length}}
-function lrDraw(c,G,m,xOf,y,bw,B,R){if(!R)return;if(R.bad){stPanel(c,G,'8AM LRM','#ff9f43',[['',R.bad,'#ffb347']]);return}
+function lrDraw(c,G,m,xOf,y,bw,B,R){if(!R)return;if(R.bad){stPanel(c,G,'APEX-8','#ff9f43',[['',R.bad,'#ffb347']]);return}
  c.save();c.font='700 8.5px '+MONO;c.textBaseline='bottom';
  for(const d of R.days.slice(-5)){const x0=m.xT(d.t0);let x1=G.pX1;const ex=B.findIndex((b,i)=>i>d.i1&&olHr(b.t)>=R.xH&&olHr(b.t)<18&&Math.floor(olLoc(b.t)/864e5)===d.dk);if(ex>0)x1=Math.min(G.pX1,m.xT(B[ex].t));if(x1<0||x0>G.pX1)continue;
   for(const[v,lb,col]of[[d.rh,(R.H0)+'am high','#e6ecf7'],[d.rl,(R.H0)+'am low','#e6ecf7']]){const yy=Math.round(y(v))+.5;if(yy<G.pT||yy>G.pB)continue;c.strokeStyle=col;c.globalAlpha=.85;c.lineWidth=1;c.setLineDash([]);c.beginPath();c.moveTo(Math.max(0,x0),yy);c.lineTo(x1,yy);c.stroke();c.globalAlpha=1;c.fillStyle=col;c.textAlign='right';c.fillText(lb+' '+fpx(v),Math.min(G.pX1-4,x1-4),yy-2)}}
@@ -4267,26 +4277,40 @@ function lrDraw(c,G,m,xOf,y,bw,B,R){if(!R)return;if(R.bad){stPanel(c,G,'8AM LRM'
   for(const[k,lb]of[['o830','8:30'],['o930','9:30']])if(s[k]){HL(xOf(s[k].i),G.pX1,s[k].v,lb,{d:[2,4],col:'#e6ecf7',a:.6,in:true})}
   if(s.ifvg){const t1=y(s.ifvg.top),b1=y(s.ifvg.bot),xa=xOf(s.ifvg.i0),xb=xOf(s.i)+bw*10;c.save();c.fillStyle='rgba(255,170,60,.38)';c.fillRect(xa,Math.min(t1,b1),Math.max(2,xb-xa),Math.max(2,Math.abs(b1-t1)));c.restore();TX(xb-bw*2,Math.min(t1,b1)+Math.abs(b1-t1)/2,'IFVG '+(up?'+':'-'),'right')}
   if(s.ob){const yy=Math.round(y(s.ob.o))+.5,xa=xOf(s.ob.i)-bw/2,xb=xa+bw*9;c.save();c.strokeStyle='#05070c';c.lineWidth=3;c.beginPath();c.moveTo(xa,yy);c.lineTo(xb,yy);c.stroke();c.restore();TX(xb+4,yy,'OB'+(up?'+':'-'))}
+  if(s.zone&&!s.ifvg){const t1=y(s.zone.top),b1=y(s.zone.bot),xa=xOf(s.ob.i)-bw/2,xb=xOf(s.i)+bw*8;c.save();c.fillStyle='rgba(255,170,60,.30)';c.fillRect(xa,Math.min(t1,b1),Math.max(2,xb-xa),Math.max(2,Math.abs(b1-t1)));c.restore()}
+  if(s.sw){const xs=xOf(s.sw.i),ys=y(s.sw.v);c.save();c.fillStyle='#ffd60a';c.beginPath();c.arc(xs,ys+(up?7:-7),3.2,0,6.283);c.fill();c.restore();TX(xs+6,ys+(up?14:-14),'Sweep')}
+  if(s.mss){HL(xOf(s.mss.i0),xOf(s.disp),s.mss.v,'',{d:[3,3],col:'#7ee0ff',a:.9});TX(xOf(s.disp)+4,y(s.mss.v)+(up?-8:8),'MSS')}
+  if(s.disp!=null){const yy=up?y(B[s.disp].l)+10:y(B[s.disp].h)-10;c.save();c.fillStyle='#7ee0ff';c.beginPath();const xx=xOf(s.disp);c.moveTo(xx,yy+(up?-5:5));c.lineTo(xx-4,yy+(up?3:-3));c.lineTo(xx+4,yy+(up?3:-3));c.fill();c.restore();TX(xx+6,yy,'DISP')}
+  if(s.crt){HL(xOf(s.crt.i0),xr,(s.crt.h+s.crt.l)/2,'mid',{d:[1,4],col:'#e6ecf7',a:.5})}
+  if(s.tp1!=null)HL(xi,xr,s.tp1,'TP1',{d:[6,3],col:'#3ddc97',a:.9});
+  HL(xi,xr,s.tp,'TP2 · '+(s.dir>0?'8am high':'8am low'),{col:'#3ddc97',a:.95,w:1.4});
+  if(s.fin!=null)HL(xi,xr,s.fin,'Final liquidity',{d:[2,3],col:'#3ddc97',a:.7});
+  HL(xi,xr,s.sl,'Invalidation',{d:[4,3],col:'#ff6fa5',a:.9});
  }
  stSigs(c,G,m,xOf,y,bw,B,R.sigs);const st=stStats(R.sigs),L=R.last;
- stPanel(c,G,'THE 8AM LIQUIDITY REVERSAL MODEL','#ff9f43',[
-  ['8am range',L?fpx(L.rl)+' – '+fpx(L.rh):'not set yet'],
-  ['Today',L?L.state:'waiting for the '+R.H0+'am hour','#c9d2e6'],
-  ['Swept',L&&L.swept?'8am '+L.swept:'none yet'],
-  ['Entry window',R.H0+1+':00 – '+R.eH+':00 NY, reversal candle'],
-  ['Trades','long '+R.nL+' · short '+R.nS]],st,'Sweep one 8am side, reverse, target the other side. New York time.')}
+ const lz=R.sigs.length?R.sigs[R.sigs.length-1]:null,sd=lz&&L&&lz.di!=null&&B[lz.di]&&Math.floor(olLoc(B[lz.di].t)/864e5)===L.dk?lz:null,bias=sd?(sd.dir>0?'Bullish':'Bearish'):L&&L.swept?(L.swept==='low'?'Bullish bias (sell-side swept)':'Bearish bias (buy-side swept)'):'Neutral',fp2=v=>v==null?'-':fpx(v);
+ stPanel(c,G,'APEX-8 INSTITUTIONAL REVERSAL MODEL','#ff9f43',[
+  ['Market bias',bias,bias[0]==='B'&&bias[1]==='u'?'#19f0c8':bias[0]==='B'?'#ff6fa5':'#8e9ab2'],
+  ['8AM liquidity',L?fpx(L.rl)+' – '+fpx(L.rh):'not set yet'],
+  ['Liquidity event',L&&L.swept?'8am '+L.swept+' swept':'none yet'],
+  ['Setup status',L?L.state:'waiting for the '+R.H0+'am hour','#c9d2e6'],
+  ['Entry zone',sd&&sd.zone?fpx(sd.zone.bot)+' – '+fpx(sd.zone.top):'-'],
+  ['Stop · TP1 · TP2',sd?fpx(sd.sl)+' · '+fp2(sd.tp1)+' · '+fpx(sd.tp):'-'],
+  ['Risk to reward',sd?'1 : '+(Math.abs(sd.tp-sd.e)/Math.abs(sd.e-sd.sl)).toFixed(2):'-'],
+  ['Trades','long '+R.nL+' · short '+R.nS]],st,'Sweep, displacement, structure shift, retrace into OB/IFVG. New York time.')}
 STR.stLr={calc:lrCalc,draw:lrDraw};
 {const N=(k,l,mn,st)=>FD[k]={t:'num',k,l,min:mn,step:st||1},C=(k,l)=>FD[k]={t:'chk',k,l},Sel=(k,l,o)=>FD[k]={t:'sel',k,l,o};
  C('stLr','Show 8AM Liquidity Reversal Model');
  Sel('lrH','Reference hour (New York)',[['8','8am hour'],['9','9am hour']]);
  N('lrS','Entries from (NY hour)',0,.5);N('lrE','Sweep must start before (NY hour)',1,.5);N('lrX','Close the trade at (NY hour)',1,.5);
+ Sel('lrRt','Entry',[['retrace','Wait for the retracement into the OB / IFVG (APEX-8 rule)'],['close','At the close of the displacement candle']]);N('lrW','Retracement must come within (bars)',2,1);C('lrMs','Require a market structure shift (close beyond the last swing of the sweep leg)');
  C('lrKl','Sweep must take a 1H key level or the previous day high/low');N('lrBd','Reversal candle: body share of its range',.2,.05);
  Sel('lrTg','Target',[['opp','The other 8am extreme'],['rr','Fixed multiple of risk']]);N('lrRr','Minimum room to the other 8am extreme (× risk)',.5,.25);N('lrFx','Fixed target (× risk)',.5,.25);N('lrBe','Move stop to break-even at (R, 0 = off)',0,.25);
- TNAME.stLr='8AM LRM';TABS2.stLr=['#General','stLr','stInfo','stCost','stN','#Range','lrH','lrS','lrE','lrX','#Entry','lrKl','lrBd','#Stop and target','lrTg','lrRr','lrFx','lrBe'];
- TABON.stLr='stLr';IXTAB.stLr='stLr';IXKW.stLr='8am lrm liquidity reversal model sweep new york ifvg order block key level 8am high low';
- const nd={stLr:false,lrH:'8',lrS:9,lrE:11,lrX:12,lrKl:true,lrBd:.45,lrTg:'opp',lrRr:1.5,lrFx:2,lrBe:0};Object.assign(DEF,nd);for(const k in nd)if(cfg[k]===undefined)cfg[k]=nd[k];
- TNAME.stLr='The 8AM Liquidity Reversal Model (8AM LRM)';
- IXI.push(['Strategies','stLr','The 8AM Liquidity Reversal Model (8AM LRM)','Marks the 8am high/low, trades the sweep of one side back to the other (New York time)',null,'#ff9f43'])}
+ TNAME.stLr='APEX-8 Institutional Reversal Model';TABS2.stLr=['#General','stLr','stInfo','stCost','stN','#Range','lrH','lrS','lrE','lrX','#Entry','lrKl','lrMs','lrBd','lrRt','lrW','#Stop and target','lrTg','lrRr','lrFx','lrBe'];
+ TABON.stLr='stLr';IXTAB.stLr='stLr';IXKW.stLr='apex-8 apex8 institutional reversal 8am lrm liquidity reversal model sweep new york ifvg order block key level 8am high low';
+ const nd={stLr:false,lrH:'8',lrS:9,lrE:11,lrX:12,lrKl:true,lrRt:'retrace',lrW:12,lrMs:true,lrBd:.45,lrTg:'opp',lrRr:1.5,lrFx:2,lrBe:0};Object.assign(DEF,nd);for(const k in nd)if(cfg[k]===undefined)cfg[k]=nd[k];
+ TNAME.stLr='APEX-8 Institutional Reversal Model';
+ IXI.push(['Strategies','stLr','APEX-8 Institutional Reversal Model','8am high/low liquidity sweep, displacement, structure shift, OB / IFVG retracement entry (New York time)',null,'#ff9f43'])}
 /* ================= sal · strategy alerts: every strategy can alert on the things it is built around ================= */
 ALT.st='Strategy';
 const SALE={_g:[['entry','New trade signal'],['exit','Trade closed (target, stop or trail)']],
