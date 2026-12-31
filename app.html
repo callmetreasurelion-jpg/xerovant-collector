@@ -1408,7 +1408,7 @@ function aggregate(){
   let oc=OLDC.get(H);if(!oc||oc.n!==H.length||oc.f!==first){const a=i0?H.slice(0,i0):[];for(const h of a)h.nat=true;oc={n:H.length,f:first,a};OLDC.set(H,oc)}
   bars=fill.length?fill.concat(out).sort((a,b)=>a.t-b.t):out;if(oc.a.length)bars=oc.a.concat(bars);
  }
- if(cfg.seam!==false&&bars.length>1){const tf1=tf*1.01,lim=Math.max(S.row*4,(bars[bars.length-1].c||0)*.0006);for(let i=1;i<bars.length;i++){const a=bars[i-1],b=bars[i];if(b.t-a.t>tf1||b.nat)continue;const g=b.o-a.c;if(g!==0&&Math.abs(g)<=lim){b.o=a.c;if(b.o>b.h)b.h=b.o;if(b.o<b.l)b.l=b.o}}}
+ if(cfg.seam!==false&&bars.length>1){const tf1=tf*1.01,lim=Math.max(S.row*4,(bars[bars.length-1].c||0)*.0006);const ext=isBQ(cfg.sym)||isDV(cfg.sym)||isHL(cfg.sym),px=bars[bars.length-1].c||0;for(let i=1;i<bars.length;i++){const a=bars[i-1],b=bars[i],hole=b.t-a.t;if(ext?hole>tf*3.01:(hole>tf1||b.nat))continue;const g=b.o-a.c,lm=ext?(hole>tf1?px*.004:px*.03):lim;if(g!==0&&Math.abs(g)<=lm){b.o=a.c;if(b.o>b.h)b.h=b.o;if(b.o<b.l)b.l=b.o}}}
  S.rpMax=bars.length;if(S.rp!=null&&S.rpEnd){let k=bars.length;while(k>5&&bars[k-1].t>S.rpEnd)k--;S.rpMax=k}if(S.rp!=null){S.rp=clamp(S.rp,5,S.rpMax);bars=bars.slice(0,S.rp);paperTick(bars)}
  let run=0,pa=null;const ck=cfg.cvdAnch||'day';
  for(const b of bars){
@@ -1879,7 +1879,7 @@ function drawShapes(c,G,m){
  for(const it of items){if(!drVis(it))continue;
   const A={x:it.type==='vl'?m.xC(it.a.t):m.xT(it.a.t),y:m.y(it.a.p)},B=it.b?{x:m.xT(it.b.t),y:m.y(it.b.p)}:A,col=it.col||'#8ab4ff',sel=it.id===S.sel;
   c.strokeStyle=col;c.fillStyle=col;c.font='600 10px '+MONO;c.textAlign='left';c.lineWidth=it.lw||1.4;c.setLineDash(it.dash===1?[7,5]:it.dash===2?[2,4]:[]);c.globalAlpha=it.op==null?1:it.op;
-  if(it.type==='tl'){let ax=A.x,ay=A.y,bx=B.x,by=B.y;if(it.ext&&it.ext!=='n'&&bx!==ax){const k=(by-ay)/(bx-ax),xl=-50,xr=G.pX1+50;if(it.ext==='l'||it.ext==='b'){ay=ay+k*(xl-ax);ax=xl}if(it.ext==='r'||it.ext==='b'){by=B.y+k*(xr-B.x);bx=xr}}c.beginPath();c.moveTo(ax,ay);c.lineTo(bx,by);c.stroke();if(cfg.tlAng!==false&&Math.hypot(B.x-A.x,B.y-A.y)>40){const dx=B.x-A.x,dy=B.y-A.y;let dg=Math.atan2(-dy,Math.abs(dx))*180/Math.PI;const lab=dg.toFixed(1)+'°',mx=(A.x+B.x)/2,my=(A.y+B.y)/2;c.save();c.setLineDash([]);c.font='700 10px '+MONO;const tw=c.measureText(lab).width+10;c.fillStyle='rgba(8,12,22,.9)';c.fillRect(mx-tw/2,my-22,tw,16);c.strokeStyle=col;c.strokeRect(mx-tw/2+.5,my-21.5,tw-1,15);c.fillStyle=col;c.textAlign='center';c.textBaseline='middle';c.fillText(lab,mx,my-14);c.restore()}}
+  if(it.type==='tl'){let ax=A.x,ay=A.y,bx=B.x,by=B.y;if(it.ext&&it.ext!=='n'&&bx!==ax){const k=(by-ay)/(bx-ax),xl=-50,xr=G.pX1+50;if(it.ext==='l'||it.ext==='b'){ay=ay+k*(xl-ax);ax=xl}if(it.ext==='r'||it.ext==='b'){by=B.y+k*(xr-B.x);bx=xr}}c.beginPath();c.moveTo(ax,ay);c.lineTo(bx,by);c.stroke();if(cfg.tlAng===true&&Math.hypot(B.x-A.x,B.y-A.y)>40){const dx=B.x-A.x,dy=B.y-A.y;let dg=Math.atan2(-dy,Math.abs(dx))*180/Math.PI;const lab=dg.toFixed(1)+'°',mx=(A.x+B.x)/2,my=(A.y+B.y)/2;c.save();c.setLineDash([]);c.font='700 10px '+MONO;const tw=c.measureText(lab).width+10;c.fillStyle='rgba(8,12,22,.9)';c.fillRect(mx-tw/2,my-22,tw,16);c.strokeStyle=col;c.strokeRect(mx-tw/2+.5,my-21.5,tw-1,15);c.fillStyle=col;c.textAlign='center';c.textBaseline='middle';c.fillText(lab,mx,my-14);c.restore()}}
   else if(it.type==='ta'){const dx=B.x-A.x,dy=B.y-A.y,ang=Math.atan2(-dy,dx),dir=dx>=0?1:-1,R=Math.max(14,Math.min(46,Math.hypot(dx,dy)*.6));c.beginPath();c.moveTo(A.x,A.y);c.lineTo(B.x,B.y);c.stroke();
    c.save();c.setLineDash([2,4]);c.globalAlpha=.7;c.beginPath();c.moveTo(A.x,A.y);c.lineTo(A.x+dir*Math.max(R+14,60),A.y);c.stroke();c.setLineDash([]);c.globalAlpha=.95;c.beginPath();c.arc(A.x,A.y,R,dir>0?0:Math.PI,-ang,dir>0?ang>0:ang<0);c.stroke();c.restore();
    let deg=ang*180/Math.PI;if(dir<0)deg=deg>=0?180-deg:-180-deg;const lab=deg.toFixed(1)+'°',mx=(A.x+B.x)/2,my=(A.y+B.y)/2;c.setLineDash([]);c.font='700 11px '+MONO;const tw=c.measureText(lab).width+12;c.fillStyle='rgba(8,12,22,.92)';c.fillRect(mx-tw/2,my-24,tw,18);c.strokeStyle=col;c.strokeRect(mx-tw/2+.5,my-23.5,tw-1,17);c.fillStyle=col;c.textAlign='center';c.fillText(lab,mx,my-14.5);c.textAlign='left'}
@@ -4213,6 +4213,63 @@ STR.stC2={calc:c2Calc,draw:c2Draw};
  TABON.stC2='stC2';IXTAB.stC2='stC2';IXKW.stC2='crt 2.0 candle range theory bias timing order block sweep range objective';
  const nd={stC2:false,c2B:'1d',c2T:'4h',c2Tm:true,c2Em:true,c2Bd:.5,c2St:'e',c2Tg:'near',c2Rr:1.5,c2Fx:2,c2Be:0,c2Hr:24};Object.assign(DEF,nd);for(const k in nd)if(cfg[k]===undefined)cfg[k]=nd[k];
  IXI.push(['Strategies','stC2','CRT 2.0','Candle Range Theory: daily bias, 4H timing, 1H range and an order block entry',null,'#ffd60a'])}
+/* ---------- The 8AM Liquidity Reversal Model (8AM LRM) ----------
+   Mark the high and low of the 8am (New York) hour. Later in the morning price sweeps one side, ideally through a 1H/4H key level,
+   closes back inside, then breaks structure the other way (order block / inverse FVG). Enter, stop behind the sweep, target the other 8am extreme. */
+function lrCalc(B){const n=B.length,tf=TF[cfg.tf]||6e4;if(n<80)return null;
+ if(tf>18e5)return{bad:'The 8AM LRM needs a chart of 30 minutes or lower (15m or 5m works best, 1m is fine).'};
+ const at=stAtr(B,14),H0=+cfg.lrH===9?9:8,eH=+cfg.lrE||11,xH=+cfg.lrX||12,kl=cfg.lrKl!==false,tgm=cfg.lrTg||'opp',minRR=+cfg.lrRr||1.5,fx=+cfg.lrFx||2,bd=+cfg.lrBd||.45,be=+cfg.lrBe||0,sH=+cfg.lrS||9;
+ /* 1H swing highs/lows for key levels */
+ const hb=[];let cu=null;for(const b of B){const k=Math.floor(b.t/36e5);if(!cu||cu.k!==k){cu={k,t:b.t,h:b.h,l:b.l};hb.push(cu)}else{if(b.h>cu.h)cu.h=b.h;if(b.l<cu.l)cu.l=b.l}}
+ const swH=[],swL=[];for(let j=2;j<hb.length-2;j++){const x=hb[j];if(x.h>hb[j-1].h&&x.h>hb[j-2].h&&x.h>hb[j+1].h&&x.h>hb[j+2].h)swH.push({t:hb[j+2].t+36e5,v:x.h});if(x.l<hb[j-1].l&&x.l<hb[j-2].l&&x.l<hb[j+1].l&&x.l<hb[j+2].l)swL.push({t:hb[j+2].t+36e5,v:x.l})}
+ const dayOf=t=>Math.floor(olLoc(t)/864e5),D={};for(let i=0;i<n;i++){const d=dayOf(B[i].t),r=D[d]||(D[d]={i0:i,h:-1e18,l:1e18,pH:-1,pL:-1});r.i1=i;if(B[i].h>r.h)r.h=B[i].h;if(B[i].l<r.l)r.l=B[i].l}
+ const dks=Object.keys(D).map(Number).sort((a,b)=>a-b),list=[],days=[];
+ for(const dk of dks){const d=D[dk];let rh=-1e18,rl=1e18,ri0=-1,ri1=-1;
+  for(let i=d.i0;i<=d.i1;i++){const hr=olHr(B[i].t);if(hr>=H0&&hr<H0+1){if(ri0<0)ri0=i;ri1=i;if(B[i].h>rh)rh=B[i].h;if(B[i].l<rl)rl=B[i].l}}
+  if(ri0<0||ri1-ri0<Math.max(1,Math.floor(36e5/tf*.5)))continue;
+  const pd=D[dk-1],info={dk,rh,rl,i0:ri0,i1:ri1,t0:B[ri0].t,state:'waiting',tr:0,swept:null};days.push(info);
+  const endT=B[ri1].t+tf;let eHi=-1e18,eLo=1e18,sw=0,swI=-1,done=0;
+  for(let i=ri1+1;i<=d.i1&&!done;i++){const b=B[i],hr0=olHr(b.t),hr=olHr(b.t+tf)<hr0?olHr(b.t+tf)+24:olHr(b.t+tf);if(hr0>=eH&&hr0<18&&sw===0)break;
+   if(b.h>rh&&b.l>=rl&&sw!==-1){if(!sw)sw=1,swI=i;}else if(b.l<rl&&b.h<=rh&&sw!==1){if(!sw)sw=-1,swI=i}
+   if(sw===0&&b.h>rh&&b.l<rl){/* took both sides: ignore this day */info.state='both sides taken';break}
+   if(sw){if(sw>0){if(b.h>eHi)eHi=b.h}else{if(b.l<eLo)eLo=b.l}info.swept=sw>0?'high':'low';info.state=(sw>0?'high':'low')+' swept, waiting for reversal'}
+   if(!sw||i===swI&&false)continue;
+   const dir=sw>0?-1:1,ext=sw>0?eHi:eLo,a=at[i];if(!(a>0)||i<=swI&&b.t-B[swI].t<tf*.5&&false)continue;
+   const p=B[i-1],rg=b.h-b.l,inside=b.c<rh&&b.c>rl;if(!(rg>0)||!inside)continue;
+   const sbody=Math.abs(b.c-b.o)/rg>=bd&&(dir>0?b.c>b.o:b.c<b.o),brk=dir>0?b.c>p.h:b.c<p.l;if(!sbody||!brk)continue;
+   if(hr0<sH||hr0>=xH)continue;
+   if(kl){let ok=false;const at0=B[swI].t;if(dir>0){for(const s of swL)if(s.t<=at0&&at0-s.t<=48*36e5&&s.v<=rl&&ext<s.v)ok=true;if(pd&&ext<pd.l)ok=true}else{for(const s of swH)if(s.t<=at0&&at0-s.t<=48*36e5&&s.v>=rh&&ext>s.v)ok=true;if(pd&&ext>pd.h)ok=true}if(!ok){info.state='sweep without a key level';continue}}
+   const e=b.c,stp=ext-dir*.1*a,risk=Math.abs(e-stp);if(!(risk>.25*a)||(dir>0?stp>=e:stp<=e))continue;
+   const opp=dir>0?rh:rl;let tp;if(tgm==='rr')tp=e+dir*fx*risk;else{if(!(dir>0?opp>e:opp<e)||Math.abs(opp-e)/risk<minRR){info.state='no room to the other 8am extreme';continue}tp=opp}
+   const s=mkSig(i,dir,e,stp,Math.abs(tp-e)/risk,'LRM',tp);s.f='8AM LRM '+(dir>0?'long':'short')+' · swept 8am '+(sw>0?'high':'low')+' · target '+(tgm==='rr'?fx+'R':'other 8am extreme');
+   if(be>0)s.beR=be;const xe=Math.max(2,Math.round(((xH-hr0+24)%24*36e5-(olLoc(b.t)%36e5))/tf));s.mx=Math.max(2,xe);list.push(s);info.tr++;info.state=(dir>0?'long':'short')+' taken';done=1}}
+ const sg=stFin(B,list),last=days.length?days[days.length-1]:null;
+ return{lr:true,sigs:sg,days,last,H0,eH,xH,e:B[n-1].c,nL:sg.filter(s=>s.dir>0).length,nS:sg.filter(s=>s.dir<0).length}}
+function lrDraw(c,G,m,xOf,y,bw,B,R){if(!R)return;if(R.bad){stPanel(c,G,'8AM LRM','#ff9f43',[['',R.bad,'#ffb347']]);return}
+ c.save();c.font='700 8.5px '+MONO;c.textBaseline='bottom';
+ for(const d of R.days.slice(-5)){const x0=m.xT(d.t0);let x1=G.pX1;const ex=B.findIndex((b,i)=>i>d.i1&&olHr(b.t)>=R.xH&&olHr(b.t)<18&&Math.floor(olLoc(b.t)/864e5)===d.dk);if(ex>0)x1=Math.min(G.pX1,m.xT(B[ex].t));if(x1<0||x0>G.pX1)continue;
+  for(const[v,lb,col]of[[d.rh,(R.H0)+'am high','#ff9f43'],[d.rl,(R.H0)+'am low','#ff9f43']]){const yy=Math.round(y(v))+.5;if(yy<G.pT||yy>G.pB)continue;c.strokeStyle=col;c.globalAlpha=.85;c.lineWidth=1;c.setLineDash([]);c.beginPath();c.moveTo(Math.max(0,x0),yy);c.lineTo(x1,yy);c.stroke();c.globalAlpha=1;c.fillStyle=col;c.textAlign='right';c.fillText(lb+' '+fpx(v),Math.min(G.pX1-4,x1-4),yy-2)}}
+ c.restore();
+ for(const s of R.sigs.slice(-stN()))stTrailLine(c,xOf,y,bw,B,s,'#ff9f43');
+ stSigs(c,G,m,xOf,y,bw,B,R.sigs);const st=stStats(R.sigs),L=R.last;
+ stPanel(c,G,'THE 8AM LIQUIDITY REVERSAL MODEL','#ff9f43',[
+  ['8am range',L?fpx(L.rl)+' – '+fpx(L.rh):'not set yet'],
+  ['Today',L?L.state:'waiting for the '+R.H0+'am hour','#c9d2e6'],
+  ['Swept',L&&L.swept?'8am '+L.swept:'none yet'],
+  ['Entry window',R.H0+1+':00 – '+R.eH+':00 NY, reversal candle'],
+  ['Trades','long '+R.nL+' · short '+R.nS]],st,'Sweep one 8am side, reverse, target the other side. New York time.')}
+STR.stLr={calc:lrCalc,draw:lrDraw};
+{const N=(k,l,mn,st)=>FD[k]={t:'num',k,l,min:mn,step:st||1},C=(k,l)=>FD[k]={t:'chk',k,l},Sel=(k,l,o)=>FD[k]={t:'sel',k,l,o};
+ C('stLr','Show 8AM Liquidity Reversal Model');
+ Sel('lrH','Reference hour (New York)',[['8','8am hour'],['9','9am hour']]);
+ N('lrS','Entries from (NY hour)',0,.5);N('lrE','Sweep must start before (NY hour)',1,.5);N('lrX','Close the trade at (NY hour)',1,.5);
+ C('lrKl','Sweep must take a 1H key level or the previous day high/low');N('lrBd','Reversal candle: body share of its range',.2,.05);
+ Sel('lrTg','Target',[['opp','The other 8am extreme'],['rr','Fixed multiple of risk']]);N('lrRr','Minimum room to the other 8am extreme (× risk)',.5,.25);N('lrFx','Fixed target (× risk)',.5,.25);N('lrBe','Move stop to break-even at (R, 0 = off)',0,.25);
+ TNAME.stLr='8AM LRM';TABS2.stLr=['#General','stLr','stInfo','stCost','stN','#Range','lrH','lrS','lrE','lrX','#Entry','lrKl','lrBd','#Stop and target','lrTg','lrRr','lrFx','lrBe'];
+ TABON.stLr='stLr';IXTAB.stLr='stLr';IXKW.stLr='8am lrm liquidity reversal model sweep new york ifvg order block key level 8am high low';
+ const nd={stLr:false,lrH:'8',lrS:9,lrE:11,lrX:12,lrKl:true,lrBd:.45,lrTg:'opp',lrRr:1.5,lrFx:2,lrBe:0};Object.assign(DEF,nd);for(const k in nd)if(cfg[k]===undefined)cfg[k]=nd[k];
+ TNAME.stLr='The 8AM Liquidity Reversal Model (8AM LRM)';
+ IXI.push(['Strategies','stLr','The 8AM Liquidity Reversal Model (8AM LRM)','Marks the 8am high/low, trades the sweep of one side back to the other (New York time)',null,'#ff9f43'])}
 /* ================= sal · strategy alerts: every strategy can alert on the things it is built around ================= */
 ALT.st='Strategy';
 const SALE={_g:[['entry','New trade signal'],['exit','Trade closed (target, stop or trail)']],
@@ -4495,7 +4552,7 @@ async function csvLong(){const tf=cfg.tf,sym=cfg.sym;if(!NATIVE.has(tf)||!S.rest
 {const _at=addTrade;addTrade=function(tr){if(S.feed!=='demo'&&S.bars.length){const lc=S.bars[S.bars.length-1].c;if(lc>0&&tr&&Math.abs(tr.p/lc-1)>.35)return}_at(tr)}}
 /* ---- plans: Pro-only features (the server also withholds footprint / big-trade / depth data from Free accounts) ---- */
 {
-const PRO_K={mom:'Momentum',imb:'Imbalances',stk:'Stacked imbalances',prof:'Absolute delta profile',cvd:'CVD',big:'Whale bubbles',bubbles:'Volume bubbles',sigOn:'Edge signals',read:'Order Flow Read',heat:'Liquidity trail',hm:'Liquidity heatmap',stFm:'Fractal Model',stMm:'MMXM',stOrb:'ORB strategy',stOl:'OHLC / OLHC model',stC2:'CRT 2.0',stSb:'Session breakout',stTrend:'Trend following',stPb:'Pullback strategy',stBr:'Break and retest',stRg:'Range trading',stCar:'Carry strategy',crt:'CRT',stBk:'Range breakout',stLab:'Strategy lab',stXv:'XEROVANT strategy',stGex:'Gamma exposure'};
+const PRO_K={mom:'Momentum',imb:'Imbalances',stk:'Stacked imbalances',prof:'Absolute delta profile',cvd:'CVD',big:'Whale bubbles',bubbles:'Volume bubbles',sigOn:'Edge signals',read:'Order Flow Read',heat:'Liquidity trail',hm:'Liquidity heatmap',stFm:'Fractal Model',stMm:'MMXM',stOrb:'ORB strategy',stOl:'OHLC / OLHC model',stC2:'CRT 2.0',stLr:'8AM LRM',stSb:'Session breakout',stTrend:'Trend following',stPb:'Pullback strategy',stBr:'Break and retest',stRg:'Range trading',stCar:'Carry strategy',crt:'CRT',stBk:'Range breakout',stLab:'Strategy lab',stXv:'XEROVANT strategy',stGex:'Gamma exposure'};
 const PRO_M={footprint:'Footprint chart',tpo:'TPO chart'};
 const isPro=()=>{try{const P=window.parent;if(P===window||!('XV_PLANS' in P))return true;return !P.XV_PLANS||P.XV_PLAN==='pro'}catch(e){return true}};
 const upsell=n=>{try{if(parent.XV_UPSELL)parent.XV_UPSELL(n);else toast(n+' is a Pro feature')}catch(e){toast(n+' is a Pro feature')}};
@@ -4528,7 +4585,7 @@ setInterval(()=>{
  C('cBg','Chart background','#04060c');C('cGrid','Grid lines','#7f95d1');C('cAx','Axis text','#8e9ab2');C('cCh','Crosshair','#c8dcff');
  C('cUpB','Candle body \u00b7 up','#19f0c8');C('cDnB','Candle body \u00b7 down','#ff3d8b');C('cUpBd','Candle border \u00b7 up','#19f0c8');C('cDnBd','Candle border \u00b7 down','#ff3d8b');C('cUpW','Wick \u00b7 up','#19f0c8');C('cDnW','Wick \u00b7 down','#ff3d8b');
  C('cVU','Volume \u00b7 buy','#19f0c8');C('cVD','Volume \u00b7 sell','#ff3d8b');C('cLast','Price line and tag','#19f0c8');
- FD.tlAng={t:'chk',k:'tlAng',l:'Show the angle (degrees) on trend lines'};DEF.tlAng=true;if(cfg.tlAng===undefined)cfg.tlAng=true;
+ FD.tlAng={t:'chk',k:'tlAng',l:'Show the angle (degrees) on trend lines'};DEF.tlAng=false;if(cfg.tlAng===undefined)cfg.tlAng=false;
  FD.cReset={t:'chk',k:'cReset',l:'Reset every colour above to default'};
  CH_BASE.unshift('#Time zone','tz','#Drawings','tlAng');CH_BASE.push('#Colours (like TradingView)','cBg','cGrid','cAx','cCh','cUpB','cDnB','cUpBd','cDnBd','cUpW','cDnW','cVU','cVD','cLast','cReset');
  CH_BASE.push('#Strategies','stInfo');
