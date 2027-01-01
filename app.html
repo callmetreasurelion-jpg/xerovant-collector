@@ -49,7 +49,7 @@ iframe{border:0;width:100%;height:100%;display:block;background:#04060c;min-widt
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <title>XEROVANT — order flow terminal</title>
-<meta name="claude:search" content="XEROVANT is a dark, futuristic order-flow charting terminal. It streams Binance spot trades and order book for BTCUSDT and other pairs and draws footprint, candles, TPO, an absolute delta profile on the right, CVD and big-trade bubbles. Similar to a TradingView, MotiveWave or Bookmap style chart.">
+<meta name="claude:search" content="XEROVANT is a dark, futuristic order-flow charting terminal. It streams Binance spot trades and order book for BTCUSDT and other pairs and draws footprint, candles, TPO, an absolute delta profile on the right, CVD and big-trade bubbles. Similar to a the big platforms, MotiveWave or Bookmap style chart.">
 <meta name="theme-color" content="#04060c">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
@@ -799,7 +799,13 @@ const BQIV={'1m':'1m','5m':'5m','15m':'15m','30m':'30m','1h':'1h','4h':'4h','1d'
 let bqTimer=0,bqSeq=0,bqState='';
 async function bqGet(path){const c=new AbortController(),to=setTimeout(()=>c.abort(),12000);try{const r=await fetch(bqUrl(path),{signal:c.signal});if(!r.ok)throw new Error('HTTP '+r.status);return await r.json()}finally{clearTimeout(to)}}
 /* candles come newest-first with ISO times; volume is always 0 on FX so tick volume is used */
+/* collector sources: Twelve Data history (if the collector has its key) and FXCM live broker quotes (if it has its token); either one missing or failing falls back to the old route */
+const srvBase=()=>(((typeof window!=='undefined'&&window.XV_SERVER)||SRV_DEFAULT)+'').trim().replace(/\/+$/,'');
+let TDS=null;
+async function tdStatus(){if(TDS)return TDS;let o={};try{const r=await fetch(srvBase()+'/api/td/status',{signal:AbortSignal.timeout(6000)});if(r.ok)o=await r.json()}catch(e){}TDS=o;setTimeout(()=>{TDS=null},300000);return o}
+const bqRows=a=>a.map(x=>({t:Date.parse(x.openTime),o:+x.open,h:+x.high,l:+x.low,c:+x.close,v:+x.tickVolume||+x.volume||0})).filter(x=>isFinite(x.t)&&x.c>0).sort((p,q)=>p.t-q.t);
 async function bqBars(sym,iv,limit,end){
+ if(/^[A-Za-z]{6}$/.test(sym)){const st=await tdStatus();if(st.td){try{const c=new AbortController(),to=setTimeout(()=>c.abort(),20000);try{const r=await fetch(srvBase()+'/api/td/'+sym.toUpperCase()+'/ohlc?interval='+iv+'&limit='+limit+(end?'&end='+Math.floor(end):''),{signal:c.signal});if(r.ok){const a=bqRows(await r.json());if(a.length)return a}}finally{clearTimeout(to)}}catch(e){}}}
  const j=await bqGet(`/api/${encodeURIComponent(sym)}/ohlc?interval=${iv}&limit=${limit}${end?'&end='+Math.floor(end):''}`),a=Array.isArray(j)?j:(j&&j.bars)||[];
  return a.map(x=>({t:Date.parse(x.openTime),o:+x.open,h:+x.high,l:+x.low,c:+x.close,v:+x.tickVolume||+x.volume||0})).filter(x=>isFinite(x.t)&&x.c>0).sort((p,q)=>p.t-q.t);
 }
@@ -830,9 +836,11 @@ function bqPoll(gen,sym){
  const tick=async()=>{
   if(gen!==feedGen){clearInterval(bqTimer);return}if(busy)return;busy=true;
   try{
-   const j=await bqGet('/api/'+encodeURIComponent(sym)),bid=+j.bid,ask=+j.ask,p=+j.mid||((bid+ask)/2);
+   let j=null,fq=false;if(/^[A-Za-z]{6}$/.test(sym)){const ts=await tdStatus();if(ts.fxq){try{const r=await fetch(srvBase()+'/api/fxq/'+sym.toUpperCase(),{signal:AbortSignal.timeout(4000)});if(r.ok){j=await r.json();j.marketState='open';fq=true}}catch(e){}}}
+   if(!j)j=await bqGet('/api/'+encodeURIComponent(sym));
+   const bid=+j.bid,ask=+j.ask,p=+j.mid||((bid+ask)/2);
    if(!(p>0)||gen!==feedGen)return;lastMsg=Date.now();
-   const st=j.marketState==='closed'?'CLOSED · last price':isFUT(cfg.sym)?'DELAYED · futures':'LIVE · Biquote';if(st!==bqState){bqState=st;setStatus('live',st)}
+   const st=j.marketState==='closed'?'CLOSED · last price':isFUT(cfg.sym)?'DELAYED · futures':fq?'LIVE · FXCM':'LIVE · Biquote';if(st!==bqState){bqState=st;setStatus('live',st)}
    if(prev===null||p!==prev){const t=Date.now();addTrade({id:t*1000+((bqSeq++)%1000),t,p,q:1,m:prev!==null&&p<prev});prev=p}
    if(bid>0&&ask>0)S.book={b:[[bid,1]],a:[[ask,1]]};
   }catch(e){}finally{busy=false}
@@ -1575,11 +1583,12 @@ function lastTag(c,G,y){
  if(cfg.cd&&S.rp==null){const lb=S.bars[S.bars.length-1];if(lb){const rem=Math.max(0,(cfg.tf==='1M'?mEnd(lb.t):lb.t+TF[cfg.tf])-Date.now()),s=Math.floor(rem/1000),dd=Math.floor(s/86400),hh=Math.floor(s%86400/3600),mm=Math.floor(s%3600/60),ss=s%60,p2=v=>String(v).padStart(2,'0'),tx=dd?dd+'d '+hh+'h':hh?hh+':'+p2(mm)+':'+p2(ss):p2(mm)+':'+p2(ss);const y2=yy+18;if(y2>G.pT&&y2<G.pB){c.fillStyle='rgba(124,92,255,.22)';c.fillRect(W-G.AX,y2-9,G.AX-2,18);c.strokeStyle='rgba(124,92,255,.55)';c.strokeRect(W-G.AX+.5,y2-8.5,G.AX-3,17);c.fillStyle='#cfd6ff';c.font='600 10.5px '+MONO;c.textAlign='left';c.textBaseline='middle';c.fillText(tx,W-G.AX+5,y2+.5)}}}
  const bk=S.book;if(bk.b.length){for(const[p,cl]of[[bk.b[0][0],cfg.upC],[bk.a[0][0],cfg.dnC]]){const y2=y(p);if(y2>G.pT&&y2<G.pB){c.fillStyle=rgba(cl,.5);c.fillRect(W-G.AX-5,y2-1,5,2)}}}
 }
+let SMHI=new Map(),CNDP=null;
 function candle(c,b,x,bw,y){
- const up=b.c>=b.o,col=cfg.custom&&cfg.cUp?(up?cfg.cUp:cfg.cDn):(up?cfg.upC:cfg.dnC),cx=Math.round(x+bw/2)+.5,w=clamp(bw*.62,1,38),bc=(up?cfg.cUpB:cfg.cDnB)||col,wc=(up?cfg.cUpW:cfg.cDnW)||col,oc=up?cfg.cUpBd:cfg.cDnBd;
- c.fillStyle=wc;c.fillRect(cx-.5,y(b.h),1,Math.max(1,y(b.l)-y(b.h)));
+ const up=cfg.cPrev&&CNDP?b.c>=CNDP.c:b.c>=b.o,col=cfg.custom&&cfg.cUp?(up?cfg.cUp:cfg.cDn):(up?cfg.upC:cfg.dnC),cx=Math.round(x+bw/2)+.5,w=clamp(bw*.62,1,38),hi=SMHI.size?SMHI.get(b.t):null,bc=hi||(up?cfg.cUpB:cfg.cDnB)||col,wc=hi||(up?cfg.cUpW:cfg.cDnW)||col,oc=hi?null:(cfg.cBdOn===false?null:(up?cfg.cUpBd:cfg.cDnBd));
+ if(cfg.cWkOn!==false){c.fillStyle=wc;c.fillRect(cx-.5,y(b.h),1,Math.max(1,y(b.l)-y(b.h)))}
  const t=y(Math.max(b.o,b.c)),h=Math.max(1.5,Math.abs(y(b.o)-y(b.c)));
- c.fillStyle=bc;c.globalAlpha=up&&!cfg.cUpB?.9:1;c.fillRect(Math.round(cx-w/2),t,Math.max(1,w),h);c.globalAlpha=1;
+ if(cfg.cBodyOn!==false){c.fillStyle=bc;c.globalAlpha=up&&!cfg.cUpB&&!hi?.9:1;c.fillRect(Math.round(cx-w/2),t,Math.max(1,w),h);c.globalAlpha=1}
  if(oc&&w>=3){c.strokeStyle=oc;c.lineWidth=1;c.strokeRect(Math.round(cx-w/2)+.5,t+.5,Math.max(1,w)-1,Math.max(1,h-1))}
 }
 function fpBar(c,b,x,bw,y,rowPx,R){
@@ -1700,7 +1709,7 @@ function draw(){
  for(let i=i0;i<=i1;i++){
   const b=bars[i],x=xOf(i);
   if(i===S.hover){c.fillStyle='rgba(255,255,255,.04)';c.fillRect(x,pT,bw,pB-pT)}
-  if(mode==='footprint'&&b.fp&&bw>=26)fpBar(c,dview(b,mult),x,bw,y,rowPx*mult,S.row*mult);else candle(c,b,x,bw,y);
+  if(mode==='footprint'&&b.fp&&bw>=26)fpBar(c,dview(b,mult),x,bw,y,rowPx*mult,S.row*mult);else{CNDP=i>0?bars[i-1]:null;candle(c,b,x,bw,y)}
   if(mode==='candles'&&cfg.bubbles&&b.fp)volBubbles(c,b,x,bw,y,rowPx);
  }
  drawSRMarks(c,xOf,y,bw,i0,i1);
@@ -1859,8 +1868,12 @@ function drawLevels(c,G,y){
  for(const[n,p,col]of L){if(!p)continue;const yy=Math.round(y(p))+.5;if(yy<G.pT||yy>G.pB)continue;c.setLineDash([6,5]);c.strokeStyle=col;c.globalAlpha=.55;c.beginPath();c.moveTo(0,yy);c.lineTo(G.pX1,yy);c.stroke();c.globalAlpha=1;c.setLineDash([]);c.fillStyle=col;c.fillText(n+' '+fpx(p),4,yy-2)}
 }
 const FIBS=[0,.236,.382,.5,.618,.786,1];
-/* TradingView-style vertical line: it sits on the middle of the candle and its date and time show on the bottom axis */
+/* vertical line: it sits on the middle of the candle and its date and time show on the bottom axis */
 const WDN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+function drFmtDur(ms){ms=Math.abs(ms);const d=Math.floor(ms/864e5),h=Math.floor(ms%864e5/36e5),m=Math.floor(ms%36e5/6e4),p=[];if(d)p.push(d+'d');if(h)p.push(h+'h');if(m||!p.length)p.push(m+'m');return p.slice(0,2).join(' ')}
+/* candles between two points and the time between them: "took" for points on the past, "in" when the second point is still ahead of the last candle */
+function drBT(a,b){const B=S.bars,tf=TF[cfg.tf]||6e4;if(!B.length)return'';const last=B[B.length-1].t,idx=t=>{if(t>last)return B.length-1+Math.round((t-last)/tf);let lo=0,hi=B.length-1,j=0;while(lo<=hi){const mid=(lo+hi)>>1;if(B[mid].t<=t){j=mid;lo=mid+1}else hi=mid-1}return j};
+ const nb=Math.abs(idx(b.t)-idx(a.t)),ahead=Math.max(a.t,b.t)>last+tf-1;return nb+(nb===1?' candle':' candles')+' \u00b7 '+(ahead?'in ':'took ')+drFmtDur(b.t-a.t)}
 function vlTime(t){const d=zd(t),tf=TF[cfg.tf],pad=n=>String(n).padStart(2,'0');let s=WDN[d.getUTCDay()]+' '+d.getUTCDate()+' '+MONS[d.getUTCMonth()]+" '"+String(d.getUTCFullYear()).slice(2);if(tf<86400000)s+='  '+pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+(tf<60000?':'+pad(d.getUTCSeconds()):'');return s}
 function vlBarT(t){const bars=S.bars,tf=S.map.tf;if(!bars.length)return t;let j=0;for(let lo=0,hi=bars.length-1;lo<=hi;){const mid=(lo+hi)>>1;if(bars[mid].t<=t){j=mid;lo=mid+1}else hi=mid-1}return bars[j].t+Math.floor((t-bars[j].t)/tf+1e-9)*tf}
 function vlLabels(c,G,m){
@@ -1898,9 +1911,10 @@ function drawShapes(c,G,m){
   }else if(it.type==='ms'){
    const dp=it.b.p-it.a.p,up=dp>=0,cc=up?cfg.upC:cfg.dnC,nb=Math.round((it.b.t-it.a.t)/m.tf);
    c.fillStyle=rgba(cc,.14);c.fillRect(Math.min(A.x,B.x),Math.min(A.y,B.y),Math.abs(A.x-B.x),Math.abs(A.y-B.y));c.strokeStyle=cc;c.setLineDash([4,3]);c.strokeRect(Math.min(A.x,B.x),Math.min(A.y,B.y),Math.abs(A.x-B.x),Math.abs(A.y-B.y));c.setLineDash([]);
-   const tx=`${sg(dp)} (${(dp/it.a.p*100).toFixed(2)}%) · ${nb} bars`,w=c.measureText(tx).width+12,bx=clamp(B.x-w/2,2,G.pX1-w-2),by=B.y+(up?-26:8);
+   const tx=`${sg(dp)} (${(dp/it.a.p*100).toFixed(2)}%) · ${drBT(it.a,it.b)}`,w=c.measureText(tx).width+12,bx=clamp(B.x-w/2,2,G.pX1-w-2),by=B.y+(up?-26:8);
    c.fillStyle='rgba(8,12,22,.92)';c.fillRect(bx,by,w,18);c.strokeStyle=cc;c.strokeRect(bx+.5,by+.5,w-1,17);c.fillStyle=cc;c.textAlign='left';c.fillText(tx,bx+6,by+9.5);
   }
+  if(cfg.drBt&&it.b&&(it.type==='tl'||it.type==='rc'||it.type==='ray'||it.type==='fib'||it.type==='ar')){c.save();c.font='700 9.5px '+MONO;const tx=drBT(it.a,it.b),w=c.measureText(tx).width+12,mx=clamp((A.x+B.x)/2-w/2,2,G.pX1-w-2),my=Math.max(A.y,B.y)+8;c.fillStyle='rgba(8,12,22,.9)';c.fillRect(mx,my,w,17);c.strokeStyle=col;c.lineWidth=1;c.strokeRect(mx+.5,my+.5,w-1,16);c.fillStyle=col;c.textAlign='left';c.textBaseline='middle';c.fillText(tx,mx+6,my+9);c.restore()}
   c.setLineDash([]);
   if(it.label&&it.type!=='tx'){
    const lp=it.lpos||'tl',vx=lp[0],hx=lp[1];let x0,x1,y0,y1;
@@ -2584,6 +2598,7 @@ function indCalc(){
 }
 function drawInd(c,G,xOf,y,i0,i1,bw){
  if(cfg.smc)try{drawSMC(c,G,xOf,y,i0,i1,bw)}catch(e){xlog('smc',e.message)}
+ if(cfg.smx)try{smxDraw(c,G,xOf,y,i0,i1,bw)}catch(e){xlog('smx',e.message)}else if(SMHI.size){SMHI=new Map();S.dirty=true}
  if(cfg.crt)try{drawCRT(c,G,xOf,y,i0,i1,bw)}catch(e){xlog('crt',e.message)}else S.crtPad=0
  try{drawStrategies(c,G,xOf,y,i0,i1,bw)}catch(e){xlog('strat',e.message)}
  if(S.rp!=null)try{drawPaper(c,G,S.map)}catch(e){xlog('paper',e.message)}
@@ -4525,6 +4540,119 @@ STR.stAm={calc:amCalc,draw:amDraw};
  const nd={stAm:false,amL:0,amRg:5,amRn:1.2,amPc:1.5,amSw:6,amMd:.75,amDw:8,amDp:.8,amFg:.1,amCf:'close',amFw:10,amEm:'mid',amEw:24,amSt:'sweep',amSk:.1,amTg:'liq',amTs:'2',amMr:1.5,amBe:0,amMx:150,amHt:'off',amHf:'auto',amPh:true,amLq:true,amFv:true,amHv:true};Object.assign(DEF,nd);for(const k in nd)if(cfg[k]===undefined)cfg[k]=nd[k];
  IXI.push(['Strategies','stAm','AMD x iFVG','Accumulation, manipulation, distribution: liquidity sweep, displacement, inverse fair value gap retracement entry, any timeframe',null,'#3b82f6']);
  FD.stAmE={t:'chk',k:'stAmE',l:'Show entry'};FD.stAmS={t:'chk',k:'stAmS',l:'Show stop loss'};FD.stAmT={t:'chk',k:'stAmT',l:'Show targets (TP1, TP2, TP3)'};TABS2.stAm.push('#Trade plan on chart','stAmE','stAmS','stAmT');DEF.stAmE=DEF.stAmS=DEF.stAmT=true;for(const k of['E','S','T'])if(cfg['stAm'+k]===undefined)cfg['stAm'+k]=true}
+/* ---------- SMT Divergence & PSP/PCP (free) ----------
+   SMT: the chart makes a higher high (lower low) and a correlated market does not. PSP: at a confirmed swing the candles of the correlated
+   markets close in opposite colours. PCP: a PSP that also has a reversal candle (hammer / shooting star / engulfing) on this chart.
+   The correlated market is chosen by itself from the open symbol and comes from the same data source. Confirmed swings only, no repainting. */
+const SMG={
+ hl:{'xyz:XYZ100':['xyz:SP500'],'xyz:SP500':['xyz:XYZ100'],'xyz:GOLD':['xyz:SILVER','xyz:PLATINUM'],'xyz:SILVER':['xyz:GOLD','xyz:PLATINUM'],'xyz:PLATINUM':['xyz:GOLD','xyz:SILVER'],
+  'xyz:EUR':['xyz:GBP','!xyz:DXY'],'xyz:GBP':['xyz:EUR','!xyz:DXY'],'xyz:AUD':['xyz:NZD','xyz:EUR'],'xyz:NZD':['xyz:AUD','xyz:EUR'],'xyz:DXY':['!xyz:EUR','!xyz:GBP'],'xyz:CL':[]},
+ dv:{OTC_NDX:['OTC_SPC','OTC_DJI'],OTC_SPC:['OTC_NDX','OTC_DJI'],OTC_DJI:['OTC_SPC','OTC_NDX'],frxXAUUSD:['frxXAGUSD','frxXPTUSD'],frxXAGUSD:['frxXAUUSD','frxXPTUSD'],frxXPTUSD:['frxXAUUSD','frxXAGUSD'],frxXPDUSD:['frxXPTUSD'],
+  frxEURUSD:['frxGBPUSD','frxAUDUSD'],frxGBPUSD:['frxEURUSD','frxAUDUSD'],frxAUDUSD:['frxNZDUSD','frxEURUSD'],frxNZDUSD:['frxAUDUSD','frxEURUSD'],frxUSDJPY:['frxUSDCHF','frxUSDCAD'],frxUSDCHF:['frxUSDJPY','!frxEURUSD'],frxUSDCAD:['frxUSDJPY','frxUSDCHF'],
+  OTC_GDAXI:['OTC_SX5E','OTC_FCHI'],OTC_SX5E:['OTC_GDAXI','OTC_FCHI'],OTC_FCHI:['OTC_GDAXI','OTC_SX5E'],OTC_FTSE:['OTC_GDAXI','OTC_SX5E'],OTC_N225:['OTC_HSI'],OTC_HSI:['OTC_N225'],cryBTCUSD:['cryETHUSD','cryLTCUSD'],cryETHUSD:['cryBTCUSD','cryLTCUSD']},
+ bq:{EURUSD:['GBPUSD','AUDUSD'],GBPUSD:['EURUSD','AUDUSD'],AUDUSD:['NZDUSD','EURUSD'],NZDUSD:['AUDUSD','EURUSD'],USDJPY:['USDCHF','USDCAD'],USDCHF:['USDJPY','!EURUSD'],USDCAD:['USDJPY','USDCHF'],XAUUSD:['XAGUSD'],XAGUSD:['XAUUSD'],
+  EURJPY:['GBPJPY','AUDJPY'],GBPJPY:['EURJPY','AUDJPY'],AUDJPY:['EURJPY','GBPJPY'],'ES=F':['NQ=F','YM=F'],'NQ=F':['ES=F','YM=F'],'YM=F':['ES=F','NQ=F'],'MES=F':['MNQ=F'],'MNQ=F':['MES=F'],'GC=F':['SI=F'],'SI=F':['GC=F'],'CL=F':['BZ=F'],'BZ=F':['CL=F']},
+ bn:{BTCUSDT:['ETHUSDT','SOLUSDT'],ETHUSDT:['BTCUSDT','SOLUSDT'],SOLUSDT:['ETHUSDT','BTCUSDT']}};
+function smxRefs(sym){let kind,key,pre='',list=null;
+ if(isDV(sym)){kind='dv';key=dvSym(sym);pre='dv:'}else if(isBQ(sym)){kind='bq';key=bqSym(sym);pre='bq:'}else if(isHL(sym)){kind='hl';key=sym}else{kind='bn';key=String(sym).toUpperCase()}
+ list=SMG[kind][key];
+ if(!list&&kind==='bn'&&/USDT$/.test(key)&&!FXB.test(key))list=['BTCUSDT','ETHUSDT'].filter(x=>x!==key);
+ if(!list)return[];
+ let out=list.map(x=>{const inv=x[0]==='!',b=inv?x.slice(1):x,s=kind==='hl'||kind==='bn'?b:pre+b;return{s,inv,n:symBase(s)}}).filter(r=>r.s!==sym);
+ if(cfg.sxMd==='dyad')out=out.slice(0,1);return out.slice(0,2)}
+/* reference candles: same feed, same timeframe, refreshed every few seconds while the indicator is on */
+const SMR={};
+const SMSUP={dv:{'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400,'8h':28800,'1d':86400},bq:{'1m':1,'5m':1,'15m':1,'30m':1,'1h':1,'4h':1,'1d':1}};
+function smxAgg(bars,ms){const o=[];let k=null,cur=null;for(const b of bars){const kk=Math.floor(b.t/ms);if(kk!==k){if(cur)o.push(cur);cur={t:kk*ms,o:b.o,h:b.h,l:b.l,c:b.c};k=kk}else{if(b.h>cur.h)cur.h=b.h;if(b.l<cur.l)cur.l=b.l;cur.c=b.c}}if(cur)o.push(cur);return o}
+async function smxRaw(sym,tf,n){
+ if(isDV(sym)){const g=SMSUP.dv[tf];return dvBars(dvSym(sym),g,Math.min(n,1500))}
+ if(isBQ(sym)){return bqBars(bqSym(sym),BQIV[tf],Math.min(n,500))}
+ if(isHL(sym)){const ms=TF[tf],now=Date.now();return hlCandles(sym,HLIV[tf]||tf,now-n*ms,now+ms)}
+ let err;for(const h of HOSTS){try{const k=await jget(`${h.rest}/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${Math.min(n,1000)}`);return k.map(r=>({t:r[0],o:+r[1],h:+r[2],l:+r[3],c:+r[4]}))}catch(e){err=e}}throw err}
+async function smxFetch(sym,tf,n){
+ const ms=TF[tf]||6e4,ok=t=>isDV(sym)?!!SMSUP.dv[t]:isBQ(sym)?!!BQIV[t]:isHL(sym)?!!(HLIV[t]):true;
+ if(ok(tf))return smxRaw(sym,tf,n);
+ const cand=Object.keys(TF).filter(t=>ok(t)&&TF[t]<ms&&ms%TF[t]===0).sort((a,b)=>TF[b]-TF[a]);if(!cand.length)throw new Error('timeframe not available');
+ const bt=cand[0],ratio=ms/TF[bt],raw=await smxRaw(sym,bt,Math.min(1000,n*ratio));return smxAgg(raw,ms)}
+function smxRef(sym,tf){const k=sym+'|'+tf;let r=SMR[k];if(!r)r=SMR[k]={bars:[],t:0,busy:false,err:'',v:0};
+ const now=Date.now();
+ if(!r.busy&&now-r.t>(r.err?20000:r.bars.length?10000:0)){r.busy=true;const first=!r.bars.length;
+  smxFetch(sym,tf,first?1000:60).then(b=>{const m=new Map(r.bars.map(x=>[x.t,x]));for(const x of b)if(x&&x.c>0&&isFinite(x.t))m.set(x.t,x);r.bars=[...m.values()].sort((p,q)=>p.t-q.t);r.err='';r.v++;S.dirty=true})
+   .catch(e=>{r.err=e&&e.message||'error'}).finally(()=>{r.busy=false;r.t=Date.now()})}
+ return r}
+/* the engine */
+function smxCalc(B,refs){const n=B.length,len=Math.max(1,+cfg.sxPl||3),lb=Math.max(len*2,+cfg.sxLb||60),H=[],L=[];
+ for(let j=len;j<n-len;j++){let ph=true,pl=true;for(let k=j-len;k<=j+len;k++){if(k===j)continue;if(B[k].h>=B[j].h)ph=false;if(B[k].l<=B[j].l)pl=false;if(!ph&&!pl)break}if(ph)H.push({i:j,p:B[j].h});if(pl)L.push({i:j,p:B[j].l})}
+ const RA=refs.map(r=>{const m=new Map();for(const b of r.bars)m.set(b.t,b);return B.map(b=>{const x=m.get(b.t);if(!x)return null;return r.inv?{o:-x.o,h:-x.l,l:-x.h,c:-x.c}:x})});
+ const ext=(k,i,hi)=>{let v=hi?-1e18:1e18,cnt=0;for(let q=i-len;q<=i+len;q++){const x=RA[k][q];if(x){cnt++;if(hi?x.h>v:x.l<v)v=hi?x.h:x.l}}return cnt>len?v:null};
+ const smt=[];
+ const scan=(P,hi)=>{for(let a=1;a<P.length;a++){const p1=P[a-1],p2=P[a];if(p2.i-p1.i>lb)continue;
+   const curMove=hi?p2.p>p1.p:p2.p<p1.p,names=[];
+   refs.forEach((r,k)=>{const v1=ext(k,p1.i,hi),v2=ext(k,p2.i,hi);if(v1==null||v2==null)return;const rm=hi?v2>v1:v2<v1;if(rm!==curMove)names.push(r.n)});
+   if(!names.length)continue;
+   const dir=hi?-1:1;let brk=-1;const lim=hi?Math.max(p1.p,p2.p):Math.min(p1.p,p2.p);
+   for(let j=p2.i+len+1;j<n;j++){if(hi?B[j].c>lim:B[j].c<lim){brk=j;break}}
+   smt.push({dir,i1:p1.i,i2:p2.i,p1:p1.p,p2:p2.p,c:p2.i+len,names,brk,cur:curMove})}};
+ scan(H,true);scan(L,false);
+ const psp=[],all=cfg.sxPq==='all';
+ const pat=(i,dir)=>{const b=B[i],bd=Math.abs(b.c-b.o),rg=b.h-b.l;if(!(rg>0))return false;const pv=i>0?B[i-1]:null;
+  if(dir>0){const lw=Math.min(b.o,b.c)-b.l;return(lw>=2*bd&&lw>=.5*rg&&(b.c-b.l)>=.6*rg)||(pv&&b.c>b.o&&pv.c<pv.o&&b.c>=pv.o&&b.o<=pv.c)}
+  const uw=b.h-Math.max(b.o,b.c);return(uw>=2*bd&&uw>=.5*rg&&(b.h-b.c)>=.6*rg)||(pv&&b.c<b.o&&pv.c>pv.o&&b.c<=pv.o&&b.o>=pv.c)};
+ for(const[P,dir]of[[H,-1],[L,1]])for(const p of P){const b=B[p.i],up=b.c>b.o,names=[];let have=0;
+  refs.forEach((r,k)=>{const x=RA[k][p.i];if(!x)return;have++;if((x.c>x.o)!==up)names.push(r.n)});
+  if(!have||!names.length||(all&&names.length<have))continue;
+  psp.push({dir,i:p.i,c:p.i+len,names,pcp:pat(p.i,dir)})}
+ return{smt,psp}}
+let SMXC={k:'',v:null},SMXSEEN=new Set(),SMXBASE='';
+function smxDraw(c,G,xOf,y,i0,i1,bw){
+ const B=S.bars;if(B.length<30)return;const tf=cfg.tf,refsL=smxRefs(cfg.sym);
+ c.save();c.font='600 9px '+MONO;c.textBaseline='middle';c.textAlign='left';
+ if(!refsL.length){c.fillStyle='rgba(142,154,178,.85)';c.fillText('SMT & PSP/PCP · no correlated market set up for '+symBase(cfg.sym),12,G.pT+12);c.restore();SMHI=new Map();return}
+ const refs=refsL.map(r=>{const d=smxRef(r.s,tf);return{n:r.n,inv:r.inv,bars:d.bars,err:d.err,v:d.v,busy:d.busy}});
+ const st=refs.map(r=>r.n+(r.inv?' (inverse)':'')+(r.bars.length?' ✓':r.err?' ✕':' …')).join(' · ');
+ c.fillStyle='rgba(170,186,214,.9)';c.fillText('SMT & PSP/PCP · '+symBase(cfg.sym)+' vs '+st,12,G.pT+12);
+ if(refs.every(r=>!r.bars.length)){if(refs[0].err){c.fillStyle='#ffb347';c.fillText(refs[0].err==='timeframe not available'?'This timeframe is not available for the reference market.':'Reference data not answering, retrying…',12,G.pT+26)}c.restore();return}
+ const k=[cfg.sym,tf,B.length,B[0].t,B[B.length-1].t,refs.map(r=>r.n+r.v).join(),cfg.sxPl,cfg.sxLb,cfg.sxPq,cfg.sxSt,cfg.sxBc,cfg.sxSc].join('|');
+ if(SMXC.k!==k){SMXC={k,v:smxCalc(B.slice(0,-1),refs)};
+  const hi=new Map(),R=SMXC.v;if(cfg.sxSt!=='text'){const bc=cfg.sxBc||'#19f0c8',sc=cfg.sxSc||'#ff6fa5';for(const p of R.psp){if(p.pcp?cfg.sxPc===false:cfg.sxPs===false)continue;hi.set(B[p.i].t,p.dir>0?bc:sc)}}
+  const was=SMHI.size;SMHI=hi;if(was||hi.size)S.dirty=true;
+  /* alerts: only signals that became confirmed after the indicator was loaded on this chart */
+  const base=cfg.sym+'|'+tf,first=SMXBASE!==base;SMXBASE=base;const nm=symBase(cfg.sym);
+  const fire=(key,t,m)=>{if(SMXSEEN.has(key))return;SMXSEEN.add(key);if(!first&&cfg.sxAl!==false){try{beep()}catch(e){}try{alBanner(t,m)}catch(e){}}};
+  for(const s of R.smt)if(s.brk<0&&cfg.sxSm!==false)fire('s'+base+s.i2+s.dir,nm+' · '+tf+' · '+(s.dir>0?'Bullish':'Bearish')+' SMT',s.names.join(' & ')+' did not confirm the '+(s.dir>0?'low':'high'));
+  for(const p of R.psp){if(p.pcp?cfg.sxPc===false:cfg.sxPs===false)continue;fire('p'+base+p.i+p.dir+p.pcp,nm+' · '+tf+' · '+(p.dir>0?'Bullish ':'Bearish ')+(p.pcp?'PCP':'PSP'),'against '+p.names.join(' & '))}}
+ const R=SMXC.v,bc=cfg.sxBc||'#19f0c8',sc=cfg.sxSc||'#ff6fa5',sz=+cfg.sxSz||8.5,light=cfg.sxTh!=='dark',n=B.length;
+ const pill=(x,yy,txt,col,up)=>{c.save();c.font='700 '+sz+'px '+MONO;const w=c.measureText(txt).width+10,h=sz+7,x0=x-w/2,y0=up?yy-h:yy;
+  c.fillStyle=light?rgba(col,.2):col;c.strokeStyle=col;c.lineWidth=1;c.beginPath();c.roundRect?c.roundRect(x0,y0,w,h,h/2):c.rect(x0,y0,w,h);c.fill();c.stroke();
+  c.fillStyle=light?'#e6ecf7':'#04101a';c.textAlign='center';c.textBaseline='middle';c.fillText(txt,x,y0+h/2+.5);c.restore()};
+ const sfx=(names)=>(cfg.sxAs?' | '+names.join(' & '):'')+(cfg.sxTf?' | '+tf:'');
+ if(cfg.sxSm!==false)for(const s of R.smt){if(s.brk>=0&&!cfg.sxBk)continue;const xa=xOf(s.i1)+bw/2,xb=xOf(s.i2)+bw/2;if(xb<0||xa>G.pX1)continue;
+  const ya=y(s.p1),yb=y(s.p2);c.save();c.strokeStyle=s.brk>=0?'rgba(142,154,178,.45)':'rgba(214,224,244,.85)';c.lineWidth=1;if(s.brk>=0)c.setLineDash([3,3]);c.beginPath();c.moveTo(xa,ya);c.lineTo(xb,yb);c.stroke();c.restore();
+  const txt=(s.dir>0?'+SMT':'−SMT')+(cfg.sxAs!==false?' '+s.names.join(' & '):'')+(cfg.sxTf?' | '+tf:''),mx=(xa+xb)/2,my=(ya+yb)/2+(s.dir>0?14:-14);
+  c.save();c.font='700 '+sz+'px '+MONO;c.fillStyle=s.brk>=0?'rgba(142,154,178,.7)':(s.dir>0?bc:sc);c.textAlign='center';c.textBaseline='middle';c.fillText(txt,mx,my);c.restore()}
+ for(const p of R.psp){if(p.pcp?cfg.sxPc===false:cfg.sxPs===false)continue;if(p.i<i0-2||p.i>i1+2)continue;const b=B[p.i],x=xOf(p.i)+bw/2,up=p.dir<0,col=p.dir>0?bc:sc,txt=(p.pcp?'PCP':'PSP')+sfx(p.names);
+  if(cfg.sxSt==='candle')continue;const yy=up?y(b.h)-8:y(b.l)+8;pill(x,yy,txt,col,up)}
+ c.restore()}
+{const N=(k,l,mn,st)=>FD[k]={t:'num',k,l,min:mn,step:st||1},C=(k,l)=>FD[k]={t:'chk',k,l},Sel=(k,l,o)=>FD[k]={t:'sel',k,l,o},Col=(k,l,d)=>FD[k]={t:'col',k,l,d};
+ C('smx','Show SMT Divergence & PSP/PCP');
+ Sel('sxMd','Correlated markets',[['auto','Triad when available (two markets), otherwise dyad'],['dyad','Dyad: one market']]);
+ N('sxPl','Swing strength (bars each side)',1,1);N('sxLb','Compare swings up to (bars apart)',6,2);
+ C('sxSm','Show SMT divergence');C('sxBk','Keep broken SMT lines on the chart');C('sxPs','Show PSP');C('sxPc','Show PCP');
+ Sel('sxPq','PSP needs opposite candle colour against',[['any','Any correlated market'],['all','All correlated markets']]);
+ Sel('sxSt','Display style',[['text','Text label only'],['candle','Candle colour only'],['both','Both']]);
+ Sel('sxTh','Label theme',[['light','Light text (dark chart)'],['dark','Dark text on solid label']]);N('sxSz','Label size',6,.5);
+ C('sxAs','Show the correlated market in the label');C('sxTf','Show the timeframe in the label');
+ Col('sxBc','Bullish colour','#19f0c8');Col('sxSc','Bearish colour','#ff6fa5');C('sxAl','Alert banner and sound when a new signal confirms (app open)');
+ TNAME.smx='SMT & PSP/PCP';TABS2.smx=['#General','smx','sxMd','#Signals','sxSm','sxBk','sxPs','sxPc','sxPq','#Detection','sxPl','sxLb','#Labels','sxSt','sxTh','sxSz','sxAs','sxTf','sxBc','sxSc','#Alerts','sxAl'];
+ TABON.smx='smx';IXTAB.smx='smx';IXKW.smx='smt divergence psp pcp precision swing point candle point correlation nasdaq sp500 dxy gold silver smart money ict milana';
+ const nd={smx:false,sxMd:'auto',sxPl:3,sxLb:60,sxSm:true,sxBk:false,sxPs:true,sxPc:true,sxPq:'any',sxSt:'text',sxTh:'light',sxSz:8.5,sxAs:true,sxTf:false,sxBc:'#19f0c8',sxSc:'#ff6fa5',sxAl:true};Object.assign(DEF,nd);for(const k in nd)if(cfg[k]===undefined)cfg[k]=nd[k];
+ IXI.push(['Smart money','smx','SMT Divergence & PSP/PCP','Divergence against correlated markets plus precision swing and candle points. The correlated market is picked for you',null,'#c9d2e6'])}
+/* candle rows: checkbox, name, up colour, down colour */
+{const _fh=fieldHTML;fieldHTML=function(f){
+  if(f&&f.t==='cnd'){const on=cfg[f.k]!==false,sw=k=>{const v=cfg[k]||(FD[k]&&FD[k].d)||'#ffffff',l=(FD[k]&&FD[k].l)||k;return`<button class="sw" data-sw="${k}" data-l="${l}" style="background:${v}" aria-label="${l}"></button>`};
+   return`<div class="fr cnd"><input type="checkbox" data-k="${f.k}" ${on?'checked':''}><span>${f.l}</span><span class="cs">${sw(f.u)}${sw(f.d)}</span></div>`}
+  return _fh(f)}}
+try{if(localStorage.getItem('xv_test')){window.XT=window.XT||{};Object.assign(window.XT,{SMR,smxRefs,smxCalc,SMHI:()=>SMHI,setSym:s=>{cfg.sym=s}})}}catch(e){}
 /* ================= sal · strategy alerts: every strategy can alert on the things it is built around ================= */
 ALT.st='Strategy';
 const SALE={_g:[['entry','New trade signal'],['exit','Trade closed (target, stop or trail)']],
@@ -4840,9 +4968,10 @@ setInterval(()=>{
  C('cBg','Chart background','#04060c');C('cGrid','Grid lines','#7f95d1');C('cAx','Axis text','#8e9ab2');C('cCh','Crosshair','#c8dcff');
  C('cUpB','Candle body \u00b7 up','#19f0c8');C('cDnB','Candle body \u00b7 down','#ff3d8b');C('cUpBd','Candle border \u00b7 up','#19f0c8');C('cDnBd','Candle border \u00b7 down','#ff3d8b');C('cUpW','Wick \u00b7 up','#19f0c8');C('cDnW','Wick \u00b7 down','#ff3d8b');
  C('cVU','Volume \u00b7 buy','#19f0c8');C('cVD','Volume \u00b7 sell','#ff3d8b');C('cLast','Price line and tag','#19f0c8');
- FD.tlAng={t:'chk',k:'tlAng',l:'Show the angle (degrees) on trend lines'};DEF.tlAng=false;if(cfg.tlAng===undefined)cfg.tlAng=false;
+ FD.tlAng={t:'chk',k:'tlAng',l:'Show the angle (degrees) on trend lines'};FD.drBt={t:'chk',k:'drBt',l:'Show candles and time on trend lines, rectangles, rays and fibs'};DEF.drBt=false;if(cfg.drBt===undefined)cfg.drBt=false;DEF.tlAng=false;if(cfg.tlAng===undefined)cfg.tlAng=false;
  FD.cReset={t:'chk',k:'cReset',l:'Reset every colour above to default'};
- CH_BASE.unshift('#Time zone','tz','#Drawings','tlAng');CH_BASE.push('#Colours (like TradingView)','cBg','cGrid','cAx','cCh','cUpB','cDnB','cUpBd','cDnBd','cUpW','cDnW','cVU','cVD','cLast','cReset');
+ CH_BASE.unshift('#Time zone','tz','#Drawings','tlAng','drBt');FD.cPrev={t:'chk',k:'cPrev',l:'Colour bars by the previous close'};FD.cndBody={t:'cnd',k:'cBodyOn',l:'Body',u:'cUpB',d:'cDnB'};FD.cndBd={t:'cnd',k:'cBdOn',l:'Borders',u:'cUpBd',d:'cDnBd'};FD.cndWk={t:'cnd',k:'cWkOn',l:'Wick',u:'cUpW',d:'cDnW'};Object.assign(DEF,{cPrev:false,cBodyOn:true,cBdOn:true,cWkOn:true});for(const k of['cBodyOn','cBdOn','cWkOn'])if(cfg[k]===undefined)cfg[k]=true;if(cfg.cPrev===undefined)cfg.cPrev=false;
+ CH_BASE.push('#Candles','cPrev','cndBody','cndBd','cndWk','#Colours','cBg','cGrid','cAx','cCh','cVU','cVD','cLast','cReset');
  CH_BASE.push('#Strategies','stInfo');
  const COLK=['cBg','cGrid','cAx','cCh','cUpB','cDnB','cUpBd','cDnBd','cUpW','cDnW','cVU','cVD','cLast'];
  /* upC / dnC (theme) stay the base; the above override single parts */
@@ -4964,6 +5093,9 @@ button,[role=button],.xr,.xt{touch-action:manipulation}
 #wls .wlmv button{padding:3px 7px}
 @media(min-width:560px){#wls .ivr{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(min-width:760px){#wls .wlrows{grid-template-columns:repeat(2,minmax(0,1fr))}}
+`;document.head.appendChild(st)}
+{const st=document.createElement('style');st.textContent=`
+.fr.cnd{justify-content:flex-start;gap:12px}.fr.cnd>span:nth-of-type(1){flex:1}.fr.cnd>.cs{flex:none;display:flex;gap:8px}.fr.cnd .sw{width:40px;height:30px}
 `;document.head.appendChild(st)}
 
 /* ---------------- drawings, tools, zoom ---------------- */

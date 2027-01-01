@@ -507,6 +507,70 @@ async function fxcmBars(pair, iv, limit, end, only) {
   if (!out.length && per === 'H1' && !only) return fxcmBars(pair, iv, limit, end, 'm1');
   return out.filter(b => b.t + ms <= endMs).slice(-limit).map(b => ({ openTime: new Date(b.t).toISOString(), open: b.o, high: b.h, low: b.l, close: b.c, tickVolume: b.v }));
 }
+
+/* ---------- Twelve Data: historical candles + extra coverage (needs the TD_KEY secret; without it nothing changes). Free plan = 8 requests/min, 800/day,
+   so requests are queued, cached and counted; any failure falls back to the FXCM files, then Yahoo. ---------- */
+const TD_KEY = process.env.TD_KEY || '', TD_IV = { '1m': '1min', '5m': '5min', '15m': '15min', '30m': '30min', '1h': '1h', '4h': '4h', '1d': '1day' };
+const tdCache = new Map(), tdSt = { day: '', n: 0, last: 0, err: '', ok: 0 }; let tdChain = Promise.resolve(), tdQ = 0;
+function tdSymbol(p) { return p.slice(0, 3) + '/' + p.slice(3); }
+function tdBars(pair, iv, limit, end) {
+  if (!TD_KEY) return Promise.reject(new Error('no key')); const interval = TD_IV[iv]; if (!interval) return Promise.reject(new Error('interval'));
+  limit = Math.max(10, Math.min(1500, +limit || 500)); const endMs = +end || 0, key = pair + '|' + iv + '|' + limit + '|' + (endMs ? Math.floor(endMs / 60000) : 'now'), now = Date.now(), c = tdCache.get(key);
+  if (c && c.exp > now) return Promise.resolve(c.rows);
+  if (tdQ >= 5) return Promise.reject(new Error('busy'));
+  tdQ++;
+  const run = tdChain.then(async () => {
+    const d = new Date().toISOString().slice(0, 10); if (tdSt.day !== d) { tdSt.day = d; tdSt.n = 0; }
+    if (tdSt.n >= 780) throw new Error('daily limit');
+    const wait = tdSt.last + 8000 - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    tdSt.last = Date.now(); tdSt.n++;
+    let u = 'https://api.twelvedata.com/time_series?symbol=' + encodeURIComponent(tdSymbol(pair)) + '&interval=' + interval + '&outputsize=' + limit + '&timezone=UTC&order=asc&apikey=' + encodeURIComponent(TD_KEY);
+    if (endMs) u += '&end_date=' + new Date(endMs - 1).toISOString().slice(0, 19);
+    const r = await fetch(u, { signal: AbortSignal.timeout(15000) }), j = await r.json();
+    if (!j || j.status === 'error' || !Array.isArray(j.values)) throw new Error(String(j && j.message || 'bad answer').slice(0, 120));
+    const rows = j.values.map(x => ({ openTime: new Date(String(x.datetime).replace(' ', 'T') + (String(x.datetime).length > 10 ? 'Z' : 'T00:00:00Z')).toISOString(), open: +x.open, high: +x.high, low: +x.low, close: +x.close, tickVolume: +x.volume || 0 }))
+      .filter(x => x.close > 0 && isFinite(Date.parse(x.openTime))).sort((a, b) => Date.parse(a.openTime) - Date.parse(b.openTime));
+    if (!rows.length) throw new Error('no rows');
+    tdSt.ok++; tdSt.err = ''; if (tdCache.size > 120) tdCache.delete(tdCache.keys().next().value); tdCache.set(key, { rows, exp: Date.now() + (endMs ? 3600e3 : 25e3) }); return rows;
+  });
+  tdChain = run.catch(() => {}).then(() => { tdQ--; });
+  return run.catch(e => { tdSt.err = e.message; throw e; });
+}
+/* ---------- FXCM live quotes (broker prices): FXCM Socket REST API, needs the FXCM_TOKEN secret (and FXCM_HOST=api-demo.fxcm.com for a demo token).
+   Plain engine.io v3 / socket.io v2 over Node's built-in WebSocket, no packages. Without a token nothing happens. ---------- */
+const FXM_TOKEN = process.env.FXCM_TOKEN || '', FXM_HOST = process.env.FXCM_HOST || 'api.fxcm.com', FXQ = new Map(), fxm = { on: false, conn: false, err: '', n: 0, ws: null, t: 0 };
+const FXM_PAIRS = [...FXCM_PAIRS, 'XAUUSD', 'XAGUSD'];
+function fxmStart(delay) {
+  if (!FXM_TOKEN || typeof WebSocket === 'undefined') return; fxm.on = true;
+  setTimeout(() => {
+    let ws, ping = 0, sid = '', closed = false;
+    const fail = e => { if (closed) return; closed = true; clearInterval(ping); fxm.conn = false; fxm.err = String(e && e.message || e || 'closed').slice(0, 100); try { ws.close(); } catch {} fxmStart(Math.min(60000, 4000 + (fxm.n++) * 4000)); };
+    try { ws = new WebSocket('wss://' + FXM_HOST + '/socket.io/?EIO=3&transport=websocket&access_token=' + encodeURIComponent(FXM_TOKEN)); } catch (e) { return fail(e); }
+    fxm.ws = ws;
+    ws.onmessage = async ev => {
+      const m = String(ev.data);
+      if (m[0] === '0') { try { const o = JSON.parse(m.slice(1)); sid = o.sid; clearInterval(ping); ping = setInterval(() => { try { ws.send('2'); } catch {} }, Math.max(5000, (o.pingInterval || 25000) - 2000)); } catch {} return; }
+      if (m.startsWith('40') && sid) {
+        try {
+          for (const p of FXM_PAIRS) {
+            const r = await fetch('https://' + FXM_HOST + '/subscribe', { method: 'POST', headers: { Authorization: 'Bearer ' + sid + FXM_TOKEN, 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: 'pairs=' + encodeURIComponent(p.slice(0, 3) + '/' + p.slice(3)), signal: AbortSignal.timeout(10000) });
+            if (!r.ok) throw new Error('subscribe HTTP ' + r.status);
+          }
+          fxm.conn = true; fxm.err = ''; fxm.n = 0;
+        } catch (e) { fail(e); }
+        return;
+      }
+      if (m.startsWith('42')) {
+        try {
+          const a = JSON.parse(m.slice(2)), d = typeof a[1] === 'string' ? JSON.parse(a[1]) : a[1], sym = String(d.Symbol || a[0]).replace('/', ''), R = d.Rates || [];
+          if (FXM_PAIRS.includes(sym) && R[0] > 0 && R[1] > 0) FXQ.set(sym, { bid: +R[0], ask: +R[1], mid: (+R[0] + +R[1]) / 2, t: Date.now() });
+        } catch {}
+      }
+    };
+    ws.onerror = () => fail('socket error'); ws.onclose = () => fail('closed');
+  }, delay || 0);
+}
+fxmStart(3000);
 let bqBusy = false;
 async function bqTick() {
   if (bqBusy) return; const list = extSyms('bq'); if (!list.length) return; bqBusy = true;
@@ -610,7 +674,25 @@ const handler = (req, res) => {
   if (u.pathname === '/health') {
     const now = Date.now(), lastAge = {}; for (const s of ALL) { const L = live[s]; lastAge[s] = L && L.agg && L.agg.at ? Math.round((now - L.agg.at) / 1000) : null; }
     let dbMB = null; try { dbMB = +(fs.statSync(DB_FILE).size / 1048576).toFixed(1); } catch {}
-    return send(req, res, 200, { ok: true, machine: process.env.FLY_MACHINE_ID || '', region: process.env.FLY_REGION || '', version: VERSION, uptimeSec: Math.round((now - T0) / 1000), lastTradeAgeSec: lastAge, dbMB, alerts: [...AL.values()].reduce((a, l) => a + l.length, 0), telegram: !!TG, auth: gate.status(), push: qPsN.get().c, memMB: Math.round(process.memoryUsage().rss / 1048576), errors: ERRN });
+    return send(req, res, 200, { ok: true, machine: process.env.FLY_MACHINE_ID || '', region: process.env.FLY_REGION || '', version: VERSION, uptimeSec: Math.round((now - T0) / 1000), lastTradeAgeSec: lastAge, dbMB, alerts: [...AL.values()].reduce((a, l) => a + l.length, 0), telegram: !!TG, twelvedata: !!TD_KEY, fxcmLive: fxm.on ? (fxm.conn ? 'connected' : 'connecting') : 'off', auth: gate.status(), push: qPsN.get().c, memMB: Math.round(process.memoryUsage().rss / 1048576), errors: ERRN });
+  }
+  if (u.pathname === '/api/td/status') return send(req, res, 200, { td: !!TD_KEY, tdErr: tdSt.err, tdToday: tdSt.n, fxq: fxm.on && fxm.conn, fxqErr: fxm.err });
+  if (u.pathname.startsWith('/api/fxq/')) {
+    const p = decodeURIComponent(u.pathname.slice(9)).toUpperCase(), q = FXQ.get(p);
+    if (!q || Date.now() - q.t > 15000) return send(req, res, 404, { error: 'no live quote' });
+    return send(req, res, 200, { bid: q.bid, ask: q.ask, mid: q.mid, t: q.t, src: 'FXCM' });
+  }
+  if (u.pathname.startsWith('/api/td/')) {
+    const m = /^\/api\/td\/([A-Za-z]{6})\/ohlc$/.exec(u.pathname); if (!m) return send(req, res, 400, { error: 'unknown pair' });
+    const pair = m[1].toUpperCase(), iv = u.searchParams.get('interval') || '1m', lim = u.searchParams.get('limit'), end = u.searchParams.get('end');
+    (async () => {
+      let rows = [], src = '';
+      try { rows = await tdBars(pair, iv, lim, end); src = 'twelvedata'; } catch (e) {}
+      if (!rows.length) { try { rows = await fxcmBars(pair, iv, lim, end); src = 'fxcm'; } catch (e) {} }
+      if (!rows.length) { try { rows = await yfBars(pair + '=X', iv, lim, end); src = 'yahoo'; } catch (e) {} }
+      if (!rows.length) return send(req, res, 502, { error: 'no history source answered' });
+      res.setHeader && 0; send(req, res, 200, rows);
+    })(); return;
   }
   if (u.pathname.startsWith('/api/fxcm/')) {
     const m = /^\/api\/fxcm\/([A-Za-z]{6})\/ohlc$/.exec(u.pathname);
@@ -703,4 +785,4 @@ async function main() {
   if (!process.env.NO_BACKFILL) { backfillAll().catch(e => log('backfill', e.message)); setInterval(() => backfillAll().catch(() => {}), 6 * 3600 * 1000); }
 }
 if (require.main === module) main();
-module.exports = { stTick, STB, fxcmBars, fxParse, yfBars, yfQuote, extSync, bqTick, extOf, depth, Agg, zipEntry, parseCsv, fp, db, alertTrade, alLoad, AL, alClock, dayLevels, qAlPut };
+module.exports = { tdBars, FXQ, stTick, STB, fxcmBars, fxParse, yfBars, yfQuote, extSync, bqTick, extOf, depth, Agg, zipEntry, parseCsv, fp, db, alertTrade, alLoad, AL, alClock, dayLevels, qAlPut };
