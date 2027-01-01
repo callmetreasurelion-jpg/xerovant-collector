@@ -369,7 +369,7 @@ function stopFeed(){clearInterval(S.probe);clearInterval(bqTimer);try{dvStop()}c
 function startWatch(h,gen){try{ws2=new WebSocket(h.ws+'/ws/!miniTicker@arr');ws2.onmessage=ev=>{if(gen!==feedGen)return;try{for(const x of JSON.parse(ev.data)){if(WATCH.includes(x.s))S.watch[x.s]={p:+x.c,ch:(+x.c-+x.o)/+x.o*100}}}catch(e){}}}catch(e){}}
 function beep(){const n=Date.now();if(n-lastBeep<1500)return;lastBeep=n;try{actx=actx||new(window.AudioContext||window.webkitAudioContext)();const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=880;g.gain.value=.08;o.connect(g);g.connect(actx.destination);o.start();o.stop(actx.currentTime+.12);navigator.vibrate&&navigator.vibrate(60)}catch(e){}}
 function startFeed(){stopFeed();S.hadLive=false;if(S.wdSym!==cfg.sym){S.wdSym=cfg.sym;S.wdN=0}S.srvHeadP=Promise.resolve(0);S.srvN=0;S.rest=null;resetData();S.price=0;S.book={b:[],a:[]};const g=feedGen;feedWatch(g);setStatus('wait','Connecting…');if(isBQ(cfg.sym)){startBQ(g);return}if(isDV(cfg.sym)){startDV(g);return}if(isHL(cfg.sym)){startHL(g);return}tryHost(g,0)}
-function feedWatch(g){const sym=cfg.sym;clearTimeout(S.wd);S.wd=setTimeout(()=>{if(g!==feedGen||cfg.sym!==sym)return;if(!(S.bars&&S.bars.length>5)&&(S.wdN=(S.wdN||0)+1)<=2){toast('Still loading '+sym+' \u00b7 retrying');startFeed()}},15000)}
+function feedWatch(g){const sym=cfg.sym;clearTimeout(S.wd);if(S.wdSym!==sym){S.wdSym=sym;S.wdN=0}S.wd=setTimeout(()=>{if(g!==feedGen||cfg.sym!==sym)return;if(!(S.bars&&S.bars.length>5)){if((S.wdN=(S.wdN||0)+1)<=3){toast('Still loading '+sym+' \u00b7 retrying');startFeed()}else{toast(sym+' is not answering. Tap a timeframe or pick another pair to try again.');S.wdN=0;feedWatch(feedGen)}}},9000)}
 let lastMsg=0;const rcDelay=()=>{S.rcN=(S.rcN||0)+1;return Math.min(15000,600*Math.pow(1.7,S.rcN-1))+Math.random()*400};
 const sleepMs=ms=>new Promise(r=>setTimeout(r,ms));
 function tryHost(gen,i){
@@ -662,7 +662,7 @@ const HLDEF=[{s:'xyz:GOLD',n:'GOLD',d:'Gold · XAU perp'},{s:'xyz:XYZ100',n:'NDX
  {s:'xyz:AUD',n:'AUDUSD',d:'Australian Dollar / US Dollar · FX perp',fx:1,chk:1},{s:'xyz:CHF',n:'USDCHF',d:'US Dollar / Swiss Franc · FX perp',fx:1,chk:1},{s:'xyz:CAD',n:'USDCAD',d:'US Dollar / Canadian Dollar · FX perp',fx:1,chk:1},{s:'xyz:NZD',n:'NZDUSD',d:'New Zealand Dollar / US Dollar · FX perp',fx:1,chk:1},{s:'xyz:CNH',n:'USDCNH',d:'US Dollar / Chinese Yuan · FX perp',fx:1,chk:1},{s:'xyz:MXN',n:'USDMXN',d:'US Dollar / Mexican Peso · FX perp',fx:1,chk:1}];
 const hlList=()=>HLDEF.filter(h=>!h.chk||!S.hlUni||S.hlUni.some(u=>u===h.s||u==='xyz:'+h.s.slice(4)||h.s==='xyz:'+u));
 SEED['xyz:GOLD']=4300;SEED['xyz:XYZ100']=25000;SEED['xyz:SILVER']=55;SEED['xyz:SP500']=6800;SEED['xyz:CL']=58;SEED['xyz:PLATINUM']=1600;SEED['xyz:EUR']=1.15;SEED['xyz:GBP']=1.33;SEED['xyz:JPY']=158;SEED['xyz:KRW']=1450;SEED['xyz:DXY']=99;SEED['xyz:AUD']=.66;SEED['xyz:CHF']=.8;SEED['xyz:CAD']=1.37;SEED['xyz:NZD']=.58;SEED['xyz:CNH']=7.1;SEED['xyz:MXN']=18;
-async function hlPost(b){const r=await fetch(HLAPI,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+async function hlPost(b){let err;for(let t=0;t<2;t++){const c=new AbortController(),to=setTimeout(()=>c.abort(),10000);try{const r=await fetch(HLAPI,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b),signal:c.signal});clearTimeout(to);if(!r.ok)throw new Error('HTTP '+r.status);return await r.json()}catch(e){clearTimeout(to);err=e;await new Promise(r=>setTimeout(r,400))}}throw err}
 const HLIV={'1m':'1m','3m':'3m','5m':'5m','15m':'15m','30m':'30m','1h':'1h','2h':'2h','4h':'4h','1d':'1d','1w':'1w','1M':'1M'};
 async function hlCandles(coin,iv,start,end){
  const k=await hlPost({type:'candleSnapshot',req:{coin,interval:iv,startTime:Math.floor(start),endTime:Math.floor(end)}});
@@ -1052,7 +1052,7 @@ if(pushOn()&&pushKey())setTimeout(()=>pushReg(true),4000);
 function pushSyncSoon(){clearTimeout(pushT);pushT=setTimeout(pushSync,1200)}
 async function pushSync(){
  const chat=pushKey();if(!chat)return;
- try{const r=await fetch(pushBase()+'/api/alerts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat,tz:TZH(),alerts:AL.l.filter(a=>a.active&&((isBQ(a.sym)||isDV(a.sym))?['px','time'].includes(a.type):(['px','whale','time','close','delta'].includes(a.type)||(a.type==='lvl'&&['pdh','pdl','pdc','dop'].includes(a.lv))))).map(a=>({id:a.id,sym:a.sym,type:a.type,val:a.val,dir:a.dir,side:a.side,once:a.once,active:true,name:a.name||'',hhmm:a.hhmm,label:a.label,tf:a.tf||cfg.tf,lv:a.lv})).concat(AL.l.filter(a=>a.active&&a.type==='st'&&salSrv(a.stId,a.ev,a.sym)).map(a=>{const x=a.stId==='stXv';return{id:a.id+'o',sym:a.sym,type:'orb',val:+(x?cfg.xoM:cfg.orbM)||15,dir:a.ev==='orbSet'?'set':'any',once:false,active:true,name:a.name||'',tf:a.tf||cfg.tf,ses:x?cfg.xoS:cfg.orbS,win:x?cfg.xoW:cfg.orbW}}))})});
+ try{const r=await fetch(pushBase()+'/api/alerts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat,tz:TZH(),alerts:AL.l.filter(a=>a.active&&((isBQ(a.sym)||isDV(a.sym))?['px','time'].includes(a.type):(['px','whale','time','close','delta'].includes(a.type)||(a.type==='lvl'&&['pdh','pdl','pdc','dop'].includes(a.lv))))).map(a=>({id:a.id,sym:a.sym,type:a.type,val:a.val,dir:a.dir,side:a.side,once:a.once,active:true,name:a.name||'',hhmm:a.hhmm,label:a.label,tf:a.tf||cfg.tf,lv:a.lv})).concat(AL.l.filter(a=>a.active&&a.type==='st'&&salSrv(a.stId,a.ev,a.sym)).map(a=>({id:a.id,sym:a.sym,type:'st',stId:a.stId,ev:a.ev,tf:a.tf||cfg.tf,once:false,active:true,name:a.name||'',cf:stCf(a.stId)})))})});
   const j=await r.json();pushMsg=j.ok?`Synced ${j.n} alert${j.n===1?'':'s'} to the server${(()=>{const tot=AL.l.filter(q=>q.active).length-j.n;return tot>0?` · ${tot} stay in-app only (Deriv/Biquote non-price alerts, signals, S/R, POC/VAH/VAL/VWAP levels): these only ring while the app is open`:''})()}`:'Sync failed';}catch(e){pushMsg='Could not reach the collector'}
  if($('#al')&&$('#al').classList.contains('on')&&alTab==='push')alRender();
 }
@@ -1066,7 +1066,8 @@ function alLevel(k){
  if(k==='poc')return p?(p.poc+.5)*R:null;if(k==='vah')return p?(p.vah+1)*R:null;if(k==='val')return p?p.val*R:null;
  if(k==='vwap')return S.sess&&S.sess.vwap||null;return l[k]!=null?l[k]:null;
 }
-function alWhere(a){const ex=isBQ(a.sym)||isDV(a.sym);const ok=ex?['px','time'].includes(a.type):['px','whale','time','close','delta'].includes(a.type)||(a.type==='lvl'&&['pdh','pdl','pdc','dop'].includes(a.lv));return ok&&pushKey()?'<span style="color:#19f0c8">Server ✓ works when closed</span>':'<span style="color:#ffb347">In-app only</span>'}
+function stCf(id){const o={},add=k=>{if(k&&k[0]!=='#'&&k in cfg){const v=cfg[k];if(typeof v==='number'||typeof v==='boolean'||(typeof v==='string'&&v.length<=40))o[k]=v}};try{(TABS2[id]||[]).forEach(add);['stCost','stN','stMinT','upC','dnC'].forEach(add);add(id+'E');add(id+'S');add(id+'T')}catch(e){}return o}
+function alWhere(a){if(a.type==='st')return salSrv(a.stId,a.ev,a.sym)&&pushKey()?'<span style="color:#19f0c8">Server ✓ works when closed</span>':'<span style="color:#ffb347">'+(pushKey()?'In-app only':'Connect Telegram or push to run it on the server')+'</span>';const ex=isBQ(a.sym)||isDV(a.sym);const ok=ex?['px','time'].includes(a.type):['px','whale','time','close','delta'].includes(a.type)||(a.type==='lvl'&&['pdh','pdl','pdc','dop'].includes(a.lv));return ok&&pushKey()?'<span style="color:#19f0c8">Server ✓ works when closed</span>':'<span style="color:#ffb347">In-app only</span>'}
 function alNotify(a,msg){
  const t=`${a.sym.replace(/^xyz:/,'')} · ${ALT[a.type]}`;
  AL.h.unshift({t:Date.now(),sym:a.sym,msg:t+' — '+msg});AL.h.length=Math.min(AL.h.length,80);
@@ -4039,7 +4040,7 @@ function xoCalc(B){const n=B.length;if(n<60)return null;const tf=TF[cfg.tf]||6e4
   nC:sg.filter(s=>s.cvd).length,nM:sg.filter(s=>!s.cvd).length,prop:xvProp(sg),zMin,e:B[j].c}}
 function xoDraw(c,G,m,xOf,y,bw,B,R,i0,i1){if(!R)return;if(R.bad){stPanel(c,G,'XEROVANT','#19f0c8',[['',R.bad,'#ffb347']]);return}
  for(const d of R.days){const x0=m.xT(d.st),xe=m.xT(d.end),x1=Math.min(G.pX1,m.xT(d.wend)),ht=d.hi-d.lo;c.fillStyle='rgba(25,240,200,.09)';c.fillRect(x0,y(d.hi),xe-x0,y(d.lo)-y(d.hi));stLine(c,x0,x1,y(d.hi),'#19f0c8',1.3);stLine(c,x0,x1,y(d.lo),'#19f0c8',1.3);
-  if(x1>0){crtTag(c,Math.max(x0,2)+4,y(d.hi)-9,'ORH '+fpx(d.hi),'#19f0c8');crtTag(c,Math.max(x0,2)+4,y(d.lo)+9,'ORL '+fpx(d.lo),'#19f0c8')}}
+if(cfg.xoMid!==false){const yy=Math.round(y((d.hi+d.lo)/2))+.5;c.save();c.strokeStyle='rgba(25,240,200,.55)';c.lineWidth=.6;c.setLineDash([1.5,3.5]);c.beginPath();c.moveTo(x0,yy);c.lineTo(x1,yy);c.stroke();c.restore()}  if(x1>0){crtTag(c,Math.max(x0,2)+4,y(d.hi)-9,'ORH '+fpx(d.hi),'#19f0c8');crtTag(c,Math.max(x0,2)+4,y(d.lo)+9,'ORL '+fpx(d.lo),'#19f0c8')}}
  for(const s of R.sigs.slice(-stN()))stTrailLine(c,xOf,y,bw,B,s,'#19f0c8');
  stSigs(c,G,m,xOf,y,bw,B,R.sigs);const st=stStats(R.sigs),P=R.prop,rk=(+cfg.xvRisk||.5)+'%',d=R.today,nm={ny:'New York 9:30',ldn:'London 8:00',day:'Daily 00:00 UTC'}[cfg.xoS||'ny'];
  const z=R.cvdNow?R.zD:R.zP,zc=Math.abs(z)>=R.zMin?(z>0?'#19f0c8':'#ff6fa5'):'#8e9ab2',now=Date.now();
@@ -4066,12 +4067,12 @@ STR.stXv={calc:xoCalc,draw:xoDraw};
  FD.xoSl={t:'sel',k:'xoSl',l:'Stop',o:[['opp','Other side of the range'],['mid','Middle of the range'],['atr','ATR from entry']]};N('xoAtr','ATR stop (× ATR)',.25,.25);
  N('xoRR','Target (× risk)',.5,.25);N('xoBe','Move stop to break-even at (R, 0 = off)',0,.25);
  FD.xoEx={t:'sel',k:'xoEx',l:'Exit',o:[['rr','Fixed target'],['trail','Trailing stop (no fixed target)']]};N('xoTr','Trailing stop (× ATR, starts after +1R)',.5,.5);
- FD.xoEnd={t:'chk',k:'xoEnd',l:'Close the trade at the end of the trade window'};
+ FD.xoMid={t:'chk',k:'xoMid',l:'Thin dotted line at the middle of the opening range'};FD.xoEnd={t:'chk',k:'xoEnd',l:'Close the trade at the end of the trade window'};
  N('xoMin','Skip ranges smaller than (× 10-day average daily range)',0,.01);N('xoMax','Skip ranges larger than (× 10-day average daily range)',.1,.05);
  const old=TABS2.stXv||[],keep=['stCost','stMinT','stXvDeep'].filter(x=>old.indexOf(x)>=0);
- TABS2.stXv=['#General','stXv','stInfo'].concat(keep,['stN','#Opening range','xoS','xoM','xoW','xoMin','xoMax','#Flow confirmation','xoCf','xoZ','xoMp','xoVol','xoVw','xoExt','#Stop and exit','xoSl','xoAtr','xoRR','xoBe','xoEx','xoTr','xoEnd','#Challenge simulator','xvRisk','xvDay','xvDD','xvTgt','#Trade plan on chart','stXvE','stXvS','stXvT']);
+ TABS2.stXv=['#General','stXv','stInfo'].concat(keep,['stN','#Opening range','xoS','xoM','xoW','xoMin','xoMax','xoMid','#Flow confirmation','xoCf','xoZ','xoMp','xoVol','xoVw','xoExt','#Stop and exit','xoSl','xoAtr','xoRR','xoBe','xoEx','xoTr','xoEnd','#Challenge simulator','xvRisk','xvDay','xvDD','xvTgt','#Trade plan on chart','stXvE','stXvS','stXvT']);
  FD.stXv={t:'chk',k:'stXv',l:'Show XEROVANT strategy'};
- const nd={xoS:'ny',xoM:'15',xoW:4,xoCf:'auto',xoZ:1,xoMp:3,xoVol:1,xoExt:1,xoVw:false,xoSl:'opp',xoAtr:1,xoRR:2,xoBe:0,xoEx:'rr',xoTr:2.5,xoEnd:true,xoMin:.05,xoMax:.6};Object.assign(DEF,nd);for(const k in nd)if(cfg[k]===undefined)cfg[k]=nd[k];
+ const nd={xoS:'ny',xoM:'15',xoW:4,xoCf:'auto',xoZ:1,xoMp:3,xoVol:1,xoExt:1,xoVw:false,xoSl:'opp',xoAtr:1,xoRR:2,xoBe:0,xoEx:'rr',xoTr:2.5,xoEnd:true,xoMin:.05,xoMax:.6,xoMid:true};Object.assign(DEF,nd);for(const k in nd)if(cfg[k]===undefined)cfg[k]=nd[k];
  for(const r of IXI)if(r[1]==='stXv'){r[3]='Opening range breakout confirmed by delta momentum and CVD (momentum only when there is no real buy/sell data)'}
  IXKW.stXv='xerovant opening range breakout orb cvd delta momentum order flow session new york london prop firm challenge';
  if(!cfg.xvOrb){cfg.xvMode='orb';cfg.xvOrb=1;try{save()}catch(e){}}}
@@ -4297,17 +4298,17 @@ function lrDraw(c,G,m,xOf,y,bw,B,R){if(!R)return;if(R.bad){stPanel(c,G,'APEX-8',
   if(s.f1h){const v=up?s.f1h.bot:s.f1h.top,xa=m.xT(s.f1h.t0);HL(xa,xOf(s.i),v,'1h FVG',{w:3,col:'#fff',a:.95})}
   if(s.crt){const xa=xOf(s.crt.i0);HL(xa,xr,s.crt.h,'15m crt',{d:[5,4],col:'#e6ecf7',a:.8});HL(xa,xr,s.crt.l,'15m crt',{d:[5,4],col:'#e6ecf7',a:.8})}
   for(const[k,lb]of[['o830','8:30'],['o930','9:30']])if(s[k]){HL(xOf(s[k].i),G.pX1,s[k].v,lb,{d:[2,4],col:'#e6ecf7',a:.6,in:true})}
-  if(s.ifvg){const t1=y(s.ifvg.top),b1=y(s.ifvg.bot),xa=xOf(s.ifvg.i0),xb=xOf(s.i)+bw*10;c.save();c.fillStyle='rgba(255,170,60,.38)';c.fillRect(xa,Math.min(t1,b1),Math.max(2,xb-xa),Math.max(2,Math.abs(b1-t1)));c.restore();TX(xb-bw*2,Math.min(t1,b1)+Math.abs(b1-t1)/2,'IFVG '+(up?'+':'-'),'right')}
+  if(STX.e&&s.ifvg){const t1=y(s.ifvg.top),b1=y(s.ifvg.bot),xa=xOf(s.ifvg.i0),xb=xOf(s.i)+bw*10;c.save();c.fillStyle='rgba(255,170,60,.38)';c.fillRect(xa,Math.min(t1,b1),Math.max(2,xb-xa),Math.max(2,Math.abs(b1-t1)));c.restore();TX(xb-bw*2,Math.min(t1,b1)+Math.abs(b1-t1)/2,'IFVG '+(up?'+':'-'),'right')}
   if(s.ob){const yy=Math.round(y(s.ob.o))+.5,xa=xOf(s.ob.i)-bw/2,xb=xa+bw*9;c.save();c.strokeStyle='#05070c';c.lineWidth=3;c.beginPath();c.moveTo(xa,yy);c.lineTo(xb,yy);c.stroke();c.restore();TX(xb+4,yy,'OB'+(up?'+':'-'))}
-  if(s.zone&&!s.ifvg){const t1=y(s.zone.top),b1=y(s.zone.bot),xa=xOf(s.ob.i)-bw/2,xb=xOf(s.i)+bw*8;c.save();c.fillStyle='rgba(255,170,60,.30)';c.fillRect(xa,Math.min(t1,b1),Math.max(2,xb-xa),Math.max(2,Math.abs(b1-t1)));c.restore()}
+  if(STX.e&&s.zone&&!s.ifvg){const t1=y(s.zone.top),b1=y(s.zone.bot),xa=xOf(s.ob.i)-bw/2,xb=xOf(s.i)+bw*8;c.save();c.fillStyle='rgba(255,170,60,.30)';c.fillRect(xa,Math.min(t1,b1),Math.max(2,xb-xa),Math.max(2,Math.abs(b1-t1)));c.restore()}
   if(s.sw){const xs=xOf(s.sw.i),ys=y(s.sw.v);c.save();c.fillStyle='#ffd60a';c.beginPath();c.arc(xs,ys+(up?7:-7),3.2,0,6.283);c.fill();c.restore();TX(xs+6,ys+(up?14:-14),'Sweep')}
   if(s.mss){HL(xOf(s.mss.i0),xOf(s.disp),s.mss.v,'',{d:[3,3],col:'#7ee0ff',a:.9});TX(xOf(s.disp)+4,y(s.mss.v)+(up?-8:8),'MSS')}
   if(s.disp!=null){const yy=up?y(B[s.disp].l)+10:y(B[s.disp].h)-10;c.save();c.fillStyle='#7ee0ff';c.beginPath();const xx=xOf(s.disp);c.moveTo(xx,yy+(up?-5:5));c.lineTo(xx-4,yy+(up?3:-3));c.lineTo(xx+4,yy+(up?3:-3));c.fill();c.restore();TX(xx+6,yy,'DISP')}
   if(s.crt){HL(xOf(s.crt.i0),xr,(s.crt.h+s.crt.l)/2,'mid',{d:[1,4],col:'#e6ecf7',a:.5})}
-  if(s.tp1!=null)HL(xi,xr,s.tp1,'TP1',{d:[6,3],col:'#3ddc97',a:.9});
-  HL(xi,xr,s.tp,'TP2 · '+(s.dir>0?'8am high':'8am low'),{col:'#3ddc97',a:.95,w:1.4});
-  if(s.fin!=null)HL(xi,xr,s.fin,'Final liquidity',{d:[2,3],col:'#3ddc97',a:.7});
-  HL(xi,xr,s.sl,'Invalidation',{d:[4,3],col:'#ff6fa5',a:.9});
+  if(s.tp1!=null&&STX.t)HL(xi,xr,s.tp1,'TP1',{d:[6,3],col:'#3ddc97',a:.9});
+  if(STX.t)HL(xi,xr,s.tp,'TP2 · '+(s.dir>0?'8am high':'8am low'),{col:'#3ddc97',a:.95,w:1.4});
+  if(s.fin!=null&&STX.t)HL(xi,xr,s.fin,'Final liquidity',{d:[2,3],col:'#3ddc97',a:.7});
+  if(STX.s)HL(xi,xr,s.sl,'Invalidation',{d:[4,3],col:'#ff6fa5',a:.9});
  }
  stSigs(c,G,m,xOf,y,bw,B,R.sigs);const st=stStats(R.sigs),L=R.last;
  const lz=R.sigs.length?R.sigs[R.sigs.length-1]:null,sd=lz&&L&&lz.di!=null&&B[lz.di]&&Math.floor(olLoc(B[lz.di].t)/864e5)===L.dk?lz:null,bias=sd?(sd.dir>0?'Bullish':'Bearish'):L&&L.swept?(L.swept==='low'?'Bullish bias (sell-side swept)':'Bearish bias (buy-side swept)'):'Neutral',fp2=v=>v==null?'-':fpx(v);
@@ -4333,6 +4334,197 @@ STR.stLr={calc:lrCalc,draw:lrDraw};
  const nd={stLr:false,lrH:'8',lrS:9,lrE:11,lrX:12,lrKl:true,lrRt:'retrace',lrW:12,lrMs:true,lrBd:.45,lrTg:'opp',lrRr:1.5,lrFx:2,lrBe:0};Object.assign(DEF,nd);for(const k in nd)if(cfg[k]===undefined)cfg[k]=nd[k];
  TNAME.stLr='APEX-8 Institutional Reversal Model';
  IXI.push(['Strategies','stLr','APEX-8 Institutional Reversal Model','8am high/low liquidity sweep, displacement, structure shift, OB / IFVG retracement entry (New York time)',null,'#ff9f43'])}
+
+/* trade-plan toggles (entry / stop / target) for the strategies added after the first batch */
+{for(const id of['stOl','stC2','stLr']){FD[id+'E']={t:'chk',k:id+'E',l:'Show entry'};FD[id+'S']={t:'chk',k:id+'S',l:'Show stop loss'};FD[id+'T']={t:'chk',k:id+'T',l:'Show target (take profit)'};TABS2[id].push('#Trade plan on chart',id+'E',id+'S',id+'T');DEF[id+'E']=DEF[id+'S']=DEF[id+'T']=true;for(const k of['E','S','T'])if(cfg[id+k]===undefined)cfg[id+k]=true}}
+/* ---------- AMD x iFVG: Accumulation, Manipulation, Distribution, entry on the inverse fair value gap retracement ----------
+   Everything is measured on closed candles of the chart that is open. Nothing is marked before its candle has closed and the
+   forming candle is only used for the live status. Scale (lookback, range width, displacement) follows the chart timeframe. */
+function amPar(tf,g){const L0=tf<=6e4?48:tf<=3e5?40:tf<=9e5?34:tf<=36e5?28:tf<=144e5?24:tf<=864e5?20:tf<=6048e5?16:12;
+ return{L:Math.max(8,+g.amL>0?+g.amL:L0),rg:+g.amRg||5,rn:+g.amRn||1.2,pc:g.amPc===undefined?1.5:+g.amPc,sw:Math.max(1,+g.amSw||6),md:+g.amMd||.75,dw:Math.max(1,+g.amDw||8),dp:+g.amDp||.8,
+  fg:g.amFg===undefined?.1:+g.amFg,cf:g.amCf||'close',fw:Math.max(1,+g.amFw||10),ew:Math.max(2,+g.amEw||24),st:g.amSt||'sweep',sk:g.amSk===undefined?.1:+g.amSk,
+  tg:g.amTg||'liq',ts:Math.min(3,Math.max(1,+g.amTs||2)),mr:+g.amMr||1.5,r1:.8,be:+g.amBe||0,mx:Math.max(10,+g.amMx||150),ht:g.amHt||'ctx',hf:g.amHf||'auto'}}
+function amFvg(B,at,mf){const F=[];for(let i=2;i<B.length;i++){const a=B[i-2],c=B[i],t=at[i]||0;
+  if(c.l>a.h&&c.l-a.h>=mf*t)F.push({d:1,top:c.l,bot:a.h,i0:i-2,i3:i});else if(c.h<a.l&&a.l-c.h>=mf*t)F.push({d:-1,top:a.l,bot:c.h,i0:i-2,i3:i})}return F}
+function amMaps(B){const D={},W={},wk=t=>Math.floor((t/864e5+3)/7);for(const b of B){for(const[M,k]of[[D,Math.floor(b.t/864e5)],[W,wk(b.t)]]){const o=M[k];if(!o)M[k]={h:b.h,l:b.l};else{if(b.h>o.h)o.h=b.h;if(b.l<o.l)o.l=b.l}}}
+ const pv=(M,k)=>{for(let s=1;s<=5;s++)if(M[k-s])return M[k-s];return null};return{pd:t=>pv(D,Math.floor(t/864e5)),pw:t=>pv(W,wk(t))}}
+function amAgg(B,ms){const o=[];let k=null,cur=null;for(const b of B){const kk=Math.floor(b.t/ms);if(kk!==k){if(cur)o.push(cur);cur={t:kk*ms,o:b.o,h:b.h,l:b.l,c:b.c};k=kk}else{if(b.h>cur.h)cur.h=b.h;if(b.l<cur.l)cur.l=b.l;cur.c=b.c}}if(cur)o.push(cur);return o}
+/* The scan: one pass over closed candles, in the order accumulation -> manipulation (sweep + reclaim) -> distribution (displacement) -> iFVG */
+function amScan(B,at,F,P){const n=B.length,out=[];let i=P.L+1;
+ const inv=(f,dir)=>{if(f.f!==undefined)return f.f;let r=-1;const far=dir>0?f.top:f.bot,mid=(f.top+f.bot)/2;
+  for(let t=f.i3+1;t<n;t++){const c=B[t].c,ok=P.cf==='mid'?(dir>0?c>mid:c<mid):P.cf==='two'?(t>f.i3+1&&(dir>0?c>far&&B[t-1].c>far:c<far&&B[t-1].c<far)):(dir>0?c>far:c<far);if(ok){r=t;break}}return f.f=r};
+ while(i<n){const a=at[i];if(!(a>0)){i++;continue}
+  {const lim=out.length?out[out.length-1].ei:-1;if(i-P.L+1<=lim){i=lim+P.L;continue}}
+  let h=-1e18,l=1e18;for(let q=i-P.L+1;q<=i;q++){if(B[q].h>h)h=B[q].h;if(B[q].l<l)l=B[q].l}
+  const w=h-l;let ok=w<=P.rg*a&&w>=P.rn*a;const th=[],tl=[];
+  if(ok){const z=.22*w;let lh=-9,ll=-9;for(let q=i-P.L+1;q<=i;q++){if(B[q].h>=h-z&&q-lh>=2){th.push(q);lh=q}if(B[q].l<=l+z&&q-ll>=2){tl.push(q);ll=q}}ok=th.length>=2&&tl.length>=2}
+  if(ok)ok=Math.abs(B[i].c-B[i-P.L+1].c)<=.45*w;
+  if(ok&&P.pc>0){const j=i-P.L,k=Math.max(0,j-P.L);ok=Math.abs(B[j].c-B[k].c)>=P.pc*a}
+  if(!ok){i++;continue}
+  const eqv=(ix,k)=>{const v=ix.map(q=>B[q][k]);return Math.max(...v)-Math.min(...v)<=.1*w};
+  const A={i0:i-P.L+1,i1:i,h,l,w,a,th,tl,eqH:eqv(th,'h'),eqL:eqv(tl,'l')};
+  const S={acc:A,dir:0,stage:'acc',st:'accumulation in progress',ei:i};out.push(S);
+  let q=i+1;for(;q<n;q++){if(B[q].h<=h&&B[q].l>=l)A.i1=q;else break}S.ei=A.i1;
+  if(q>=n)break;
+  const b0=B[q],up=b0.h>h,dn=b0.l<l;
+  if(up&&dn){S.stage='fail';S.st='range broken on both sides (no clean sweep)';S.ei=q;i=q+1;continue}
+  const dir=dn?1:-1;S.dir=dir;let v=dir>0?b0.l:b0.h,ix=q,r=-1,k=q,failed='';
+  const depth=()=>dir>0?l-v:v-h;
+  for(;k<n&&k<=q+P.sw;k++){const x=B[k];if(dir>0?x.l<v:x.h>v){v=dir>0?x.l:x.h;ix=k}
+   if(depth()>P.md*w){failed='breakout too deep: price accepted outside the range';break}
+   if(dir>0?x.c>l:x.c<h){r=k;break}}
+  S.sw={i0:q,ix,v,r};S.ei=Math.min(k,n-1);
+  if(failed||r<0){if(!failed&&k>=n){S.stage='sweep';S.st='sweep in progress, no reclaim yet';break}S.stage='fail';S.st=failed||'no reclaim: price stayed outside the range';i=Math.max(i+1,k+1);continue}
+  let d=-1;k=r;
+  for(;k<n&&k<=r+P.dw;k++){const x=B[k],aa=at[k]||a;if(dir>0?x.l<v:x.h>v){v=dir>0?x.l:x.h;ix=k;S.sw.v=v;S.sw.ix=ix}
+   if(depth()>P.md*w){failed='second sweep went too deep';break}
+   const body=(x.c-x.o)*dir,rg=x.h-x.l;
+   if(body>=P.dp*aa&&rg>0&&body/rg>=.5&&(dir>0?x.c>l+w/2:x.c<h-w/2)){d=k;break}
+   if(dir>0?x.c<l:x.c>h){failed='price closed outside the range again';break}}
+  S.ei=Math.min(k,n-1);
+  if(d<0){if(!failed&&k>=n){S.stage='sweep';S.st='sweep reclaimed, waiting for the displacement';break}S.stage='unconf';S.st=failed||'liquidity sweep not confirmed (no displacement)';i=Math.max(i+1,k+1);continue}
+  S.disp=d;S.stage='disp';S.st='displacement confirmed, waiting for an iFVG';
+  {let pk=d,pv=dir>0?B[d].h:B[d].l;for(let t=d;t<n&&t<=d+P.L*3;t++){const x=B[t];if(dir>0?x.c<S.sw.v:x.c>S.sw.v)break;if(dir>0?x.h>pv:x.l<pv){pv=dir>0?x.h:x.l;pk=t}}S.pk={i:pk,v:pv};S.ei=Math.max(S.ei,pk)}
+  const cand=F.filter(f=>f.d===-dir&&f.i3>=q-2&&f.i3<=d);let g=-1,fv=null;
+  for(let t=d;t<n&&t<=d+P.fw;t++){let best=null;for(const f of cand){const fi=inv(f,dir);if(fi>=0&&fi<=t&&(!best||f.i3>best.i3))best=f}if(best){g=t;fv=best;break}}
+  if(!fv){if(d+P.fw>=n)break;S.stage='noifvg';S.st='no iFVG formed after the displacement';i=Math.max(i+1,d+P.fw+1);continue}
+  S.stage='ready';S.fv=fv;S.f=fv.f;S.g=g;S.z={top:fv.top,bot:fv.bot};S.v=S.sw.v;S.st='iFVG confirmed, waiting for the retracement';S.ei=Math.max(S.ei,g);
+  i=Math.max(i+1,g+1)}
+ return out}
+/* liquidity targets above (below) the entry: swing highs, equal highs, accumulation edge, previous day and previous week */
+function amTgt(PV,MP,B,dir,e,risk,g,S,P,a){const c=[],add=(v,nm)=>{if(dir>0?v>e:v<e)c.push({v,n:nm})};
+ const ps=(dir>0?PV.H:PV.L).filter(p=>p.c<=g&&p.i>=g-500);
+ for(const p of ps){const eq=ps.some(o=>o!==p&&Math.abs(o.p-p.p)<=.1*a);add(p.p,eq?(dir>0?'Equal highs':'Equal lows'):(dir>0?'Swing high':'Swing low'))}
+ add(dir>0?S.acc.h:S.acc.l,dir>0?'Accumulation high':'Accumulation low');
+ const pd=MP.pd(B[g].t),pw=MP.pw(B[g].t);if(pd)add(dir>0?pd.h:pd.l,dir>0?'Previous day high':'Previous day low');if(pw)add(dir>0?pw.h:pw.l,dir>0?'Previous week high':'Previous week low');
+ c.sort((x,y)=>Math.abs(x.v-e)-Math.abs(y.v-e));const tps=[];
+ if(P.tg==='liq')for(const x of c){if(Math.abs(x.v-e)/risk<P.r1)continue;if(tps.length&&Math.abs(x.v-tps[tps.length-1].v)<.3*risk)continue;tps.push(x);if(tps.length===3)break}
+ const real=tps.length;
+ while(tps.length<3){const k=tps.length+1,last=tps.length?tps[tps.length-1].v:e,v=P.tg==='rr'?e+dir*risk*k:(dir>0?Math.max(last+.5*risk,e+risk*k):Math.min(last-.5*risk,e-risk*k));tps.push({v,n:(Math.abs(v-e)/risk).toFixed(1)+'R',pad:true})}
+ return{tps,real}}
+/* entry on the retracement into the confirmed iFVG (closed candles only) */
+function amEntry(B,at,PV,MP,P,S,mode,hb,tf){const dir=S.dir,z=S.z,a=at[S.g],n=B.length;
+ const lvl=mode==='mid'?(z.top+z.bot)/2:mode==='full'?(dir>0?z.bot:z.top):(dir>0?z.top:z.bot);
+ const stp=P.st==='zone'?(dir>0?z.bot-P.sk*a:z.top+P.sk*a):(dir>0?S.v-P.sk*a:S.v+P.sk*a),risk=Math.abs(lvl-stp);
+ if(!(dir>0?stp<lvl:stp>lvl)||!(risk>=.25*a))return{st:'stop too close or on the wrong side of the entry',term:true,lvl};
+ if(P.ht==='req'){if(!hb)return{st:'no higher-timeframe AMD bias yet',term:true,lvl};if(hb!==dir)return{st:'blocked: higher-timeframe bias is '+(hb>0?'bullish':'bearish'),term:true,lvl}}
+ const T=amTgt(PV,MP,B,dir,lvl,risk,S.g,S,P,a),ch=T.tps[P.ts-1];
+ if(P.tg==='liq'&&(ch.pad||Math.abs(ch.v-lvl)/risk<P.mr))return{st:'no liquidity target with enough room for TP'+P.ts,term:true,lvl,T};
+ const end=Math.min(n-1,S.g+P.ew);
+ for(let q=S.g+1;q<=end;q++){const x=B[q];
+  if(dir>0?x.l<=lvl:x.h>=lvl){if(dir>0?x.l<=stp:x.h>=stp)return{st:'setup invalidated (the retracement took the stop)',term:true,lvl,T};
+   const ee=dir>0?Math.min(lvl,x.o):Math.max(lvl,x.o),rk=Math.abs(ee-stp);if(!(rk>=.2*a))return{st:'stop too close after the gap',term:true,lvl,T};
+   const tp=ch.v;if(Math.abs(tp-ee)/rk<1)return{st:'no room left to the target',term:true,lvl,T};
+   const s=mkSig(q,dir,ee,stp,Math.abs(tp-ee)/rk,'AMD',tp);s.tps=T.tps;s.tp1=T.tps[0].v;s.tp2=T.tps[1].v;s.tp3=T.tps[2].v;s.em=mode;s.z=z;s.lvl=lvl;
+   const h=new Date(x.t).getUTCHours();s.ses=h<7?'Asia':h<12?'London':h<21?'New York':'Late';
+   s.f='AMD x iFVG '+(dir>0?'long':'short')+' · '+(dir>0?'sell':'buy')+'-side swept · iFVG '+(mode==='mid'?'50%':mode==='full'?'full':'first touch')+' · TP'+P.ts+' '+ch.n;
+   if(P.be>0)s.beR=P.be;s.mx=P.mx;return{st:(dir>0?'Buy':'Sell')+' signal',sig:s,lvl,T}}
+  if(dir>0?x.h>=T.tps[0].v:x.l<=T.tps[0].v)return{st:'missed: TP1 reached before the retracement',term:true,lvl,T}}
+ if(S.g+P.ew<=n-1)return{st:'no retracement within '+P.ew+' bars',term:true,lvl,T};
+ return{st:'waiting for the retracement',lvl,T,stp}}
+function amCalc(B){const nF=B.length,tf=TF[cfg.tf]||6e4;if(nF<90)return null;
+ const Bc=B.slice(0,nF-1),at=stAtr(Bc,14),P=amPar(tf,cfg),F=amFvg(Bc,at,P.fg),PV=stPiv(Bc,3),MP=amMaps(Bc),sets=amScan(Bc,at,F,P);
+ /* higher timeframe AMD: the same engine on the higher candles (closed ones only) */
+ let H=null;{const auto=tf<=6e4?9e5:tf<=3e5?36e5:tf<=9e5?144e5:tf<=36e5?864e5:tf<=144e5?6048e5:0,mp={'15m':9e5,'1h':36e5,'4h':144e5,'1d':864e5,'1w':6048e5},ms=P.hf==='auto'?auto:mp[P.hf]||0;
+  if(P.ht!=='off'&&ms>tf){const HB=amAgg(Bc,ms);HB.pop();if(HB.length>=40){const hat=stAtr(HB,14),hp=amPar(ms,{}),hs=amScan(HB,hat,amFvg(HB,hat,hp.fg),hp),cf=hs.filter(s=>s.disp!=null).map(s=>({ct:HB[s.disp].t+ms,dir:s.dir,S:s}));
+   const last=hs.length?hs[hs.length-1]:null;H={ms,HB,sets:hs,cf,last,nm:ms===9e5?'15m':ms===36e5?'1h':ms===144e5?'4h':ms===864e5?'1d':'1w'}}else H={ms,short:true,nm:ms===9e5?'15m':ms===36e5?'1h':ms===144e5?'4h':ms===864e5?'1d':'1w'}}}
+ const hbAt=t=>{if(!H||!H.cf)return 0;let r=0;for(const x of H.cf){if(x.ct<=t)r=x.dir;else break}return r};
+ const modes=['first','mid','full'],lists={first:[],mid:[],full:[]},main=modes.indexOf(cfg.amEm)>=0?cfg.amEm:'mid';
+ for(const S of sets){S.en={};if(S.stage!=='ready')continue;const hb=hbAt(Bc[S.g].t);
+  for(const m of modes){const e=amEntry(Bc,at,PV,MP,P,S,m,hb,tf);S.en[m]=e;if(e.sig)lists[m].push(e.sig)}}
+ const res={};for(const m of modes)res[m]=stFin(B,lists[m]);
+ const sg=res[main],L=sets.length?sets[sets.length-1]:null;
+ /* the forming candle is used only to report the live state */
+ let live=null;if(L&&L.stage==='ready'){const e=L.en[main],x=B[nF-1],tc=Bc[Bc.length-1].c;live={cur:x.c,e};
+  if(e&&!e.term&&!e.sig&&e.lvl!=null){live.touch=L.dir>0?x.l<=e.lvl:x.h>=e.lvl}}
+ const grp=(k)=>{const o={};for(const s of sg){if(s.res==='OPEN')continue;const v=s[k];const g=o[v]||(o[v]={n:0,w:0,r:0});g.n++;const r=stNet(s);if(r>0)g.w++;g.r+=r}return o};
+ const msr=m=>{const d=res[m].filter(s=>s.res!=='OPEN'),r=d.map(stNet);return{n:d.length,w:d.filter((s,i)=>r[i]>0).length,r:r.reduce((a,b)=>a+b,0)}};
+ return{am:true,P,sets,sigs:sg,main,H,live,e:B[nF-1].c,at:at[at.length-1]||0,nL:sg.filter(s=>s.dir>0).length,nS:sg.filter(s=>s.dir<0).length,bySes:grp('ses'),byMode:{first:msr('first'),mid:msr('mid'),full:msr('full')}}}
+/* ---------- drawing ---------- */
+function amDraw(c,G,m,xOf,y,bw,B,R){if(!R)return;
+ const Ph=cfg.amPh!==false,Lq=cfg.amLq!==false,Fv=cfg.amFv!==false,Hv=cfg.amHv!==false,BL='#3b82f6',YL='#ffd60a',UP='#19f0c8',DN='#ff6fa5';
+ const TX=(x,yy,txt,al,col,sz,bl)=>{c.save();c.font='700 '+(sz||8.5)+'px '+MONO;c.fillStyle=col||'#e6ecf7';c.textBaseline=bl||'middle';c.textAlign=al||'left';c.fillText(txt,x,yy);c.restore()};
+ const HL=(xa,xb,v,txt,o)=>{o=o||{};const yy=Math.round(y(v))+.5;if(yy<G.pT||yy>G.pB)return;c.save();c.strokeStyle=o.col||'#e6ecf7';c.lineWidth=o.w||1;c.globalAlpha=o.a||.9;if(o.d)c.setLineDash(o.d);c.beginPath();c.moveTo(Math.max(0,xa),yy);c.lineTo(Math.min(G.pX1,xb),yy);c.stroke();c.restore();if(txt)TX(Math.min(G.pX1-4,xb)+(o.in?-4:6),yy,txt,o.in?'right':'left',o.col)};
+ const BX=(xa,xb,v1,v2,fill,stroke,dash)=>{const t1=y(v1),t2=y(v2),yt=Math.min(t1,t2),hh=Math.max(2,Math.abs(t2-t1)),x0=Math.max(0,xa),x1=Math.min(G.pX1,xb);if(x1<=x0)return;c.save();c.fillStyle=fill;c.fillRect(x0,yt,x1-x0,hh);if(stroke){c.strokeStyle=stroke;c.lineWidth=1;if(dash)c.setLineDash(dash);c.strokeRect(x0+.5,yt+.5,x1-x0-1,hh-1)}c.restore()};
+ const nn=Math.max(2,Math.min(6,stN())),vis=R.sets.filter(S=>S.stage!=='fail'&&(S.stage!=='acc'||S===R.sets[R.sets.length-1])).slice(-nn);
+ for(const S of vis){const A=S.acc,dir=S.dir,up=dir>0,xa=xOf(A.i0)-bw/2,xs=S.sw?xOf(S.sw.i0)-bw/2:xOf(A.i1)+bw/2;if(xs<0&&(!S.pk||xOf(S.pk.i)<0))continue;
+  if(Ph){BX(xa,xs,A.h,A.l,'rgba(59,130,246,.15)',BL);
+   TX(Math.max(4,xa)+3,y(A.h)-7,'ACCUMULATION HIGH '+fpx(A.h),'left',BL,8,'middle');TX(Math.max(4,xa)+3,y(A.l)+8,'ACCUMULATION LOW '+fpx(A.l),'left',BL,8,'middle');
+   TX((Math.max(0,xa)+Math.min(G.pX1,xs))/2,(y(A.h)+y(A.l))/2,'ACCUMULATION · range '+fpx(A.w)+' ('+(A.w/A.a).toFixed(1)+' ATR)','center','rgba(150,190,255,.95)',8.5);
+   c.save();c.strokeStyle=BL;c.globalAlpha=.55;c.setLineDash([2,3]);for(const xx of[xa,xs]){c.beginPath();c.moveTo(xx,y(A.h)-3);c.lineTo(xx,y(A.l)+3);c.stroke()}c.restore();
+   TX(xa+2,y(A.l)+19,'START','left','rgba(150,190,255,.8)',7);TX(xs-2,y(A.l)+19,'END','right','rgba(150,190,255,.8)',7);
+   c.save();c.fillStyle=BL;for(const[ix,k]of[[A.th,'h'],[A.tl,'l']])for(const q of ix){c.beginPath();c.arc(xOf(q),y(B[q][k]),2,0,6.283);c.fill()}c.restore();
+   if(A.eqH)TX(xOf(A.th[A.th.length-1])+5,y(A.h)-15,'EQH x'+A.th.length,'left',BL,7.5);if(A.eqL)TX(xOf(A.tl[A.tl.length-1])+5,y(A.l)+30,'EQL x'+A.tl.length,'left',BL,7.5)}
+  if(!S.sw)continue;const sw=S.sw,xsw=xOf(sw.ix),ysw=y(sw.v),xr=sw.r>=0?xOf(sw.r):xsw,edge=up?A.l:A.h;
+  if(Lq){const xe=Math.min(G.pX1,(S.pk?xOf(S.pk.i):xr)+bw*4);HL(xs,xe,edge,S.stage==='unconf'?'':(up?'Sell-side liquidity':'Buy-side liquidity'),{d:[4,3],col:YL,a:.7})}
+  if(Ph){BX(xOf(sw.i0)-bw/2,xr+bw/2,edge,sw.v,'rgba(255,214,10,.22)');
+   c.save();c.fillStyle=YL;c.beginPath();c.arc(xsw,ysw+(up?6:-6),3.2,0,6.283);c.fill();c.restore();
+   const lb=S.stage==='unconf'||S.stage==='sweep'&&sw.r<0?'SWEEP (UNCONFIRMED)':'MANIPULATION';
+   TX(xsw,ysw+(up?20:-20),lb,'center',YL,8.5);TX(xsw,ysw+(up?31:-31),up?'SELL-SIDE LIQUIDITY SWEPT':'BUY-SIDE LIQUIDITY SWEPT','center',YL,7.5);
+   if(sw.r>=0){TX(xr,y(up?B[sw.r].h:B[sw.r].l)+(up?-10:10),S.disp!=null?'RECLAIM ✓':'RECLAIM','center','#e6ecf7',7.5)}}
+  if(S.disp==null)continue;const d=S.disp;
+  if(Ph){const pk=S.pk||{i:d,v:up?B[d].h:B[d].l},col=up?UP:DN;c.save();c.strokeStyle=col;c.lineWidth=2.2;c.globalAlpha=.9;c.beginPath();c.moveTo(xsw,ysw);c.lineTo(xOf(pk.i),y(pk.v));c.stroke();
+   const xx=xOf(pk.i),yy=y(pk.v),ar=up?-1:1;c.fillStyle=col;c.beginPath();c.moveTo(xx,yy+ar*-2);c.lineTo(xx-5,yy+ar*7);c.lineTo(xx+5,yy+ar*7);c.closePath();c.globalAlpha=.95;c.fill();c.restore();
+   TX((xsw+xx)/2,(ysw+yy)/2+(up?-14:14),'DISTRIBUTION '+(up?'BULLISH':'BEARISH'),'center',col,9);
+   TX(xsw+5,ysw+(up?-4:4),up?'SWING LOW':'SWING HIGH','left','#e6ecf7',7.5);TX(xx,yy+(up?-12:12),up?'SWING HIGH '+fpx(pk.v):'SWING LOW '+fpx(pk.v),'center','#e6ecf7',7.5);
+   const dy=up?y(B[d].l)+10:y(B[d].h)-10,dx=xOf(d);c.save();c.fillStyle='#7ee0ff';c.beginPath();c.moveTo(dx,dy+(up?-5:5));c.lineTo(dx-4,dy+(up?3:-3));c.lineTo(dx+4,dy+(up?3:-3));c.fill();c.restore();TX(dx+6,dy,'DISPLACEMENT','left','#7ee0ff',7.5)}
+  if(Lq&&S.pk)HL(xOf(S.pk.i),Math.min(G.pX1,xOf(S.pk.i)+bw*10),S.pk.v,up?'Buy-side liquidity':'Sell-side liquidity',{d:[2,4],col:'#e6ecf7',a:.5});
+  if(Fv&&S.fv){const f=S.fv,fc=up?UP:DN,xf=xOf(f.f),en=S.en&&S.en[R.main],sg=en&&en.sig,xe=Math.min(G.pX1,(sg?xOf(sg.i):xOf(Math.min(B.length-1,S.g+R.P.ew)))+bw*6);
+   BX(xOf(f.i0)-bw/2,xf+bw/2,f.top,f.bot,'rgba(150,160,190,.12)','rgba(150,160,190,.6)',[3,3]);TX(xOf(f.i0),y(up?f.bot:f.top)+(up?12:-12),(up?'BEARISH':'BULLISH')+' FVG (inverted)','left','rgba(170,180,210,.95)',7.5);
+   BX(xf,xe,f.top,f.bot,up?'rgba(25,240,200,.20)':'rgba(255,111,165,.20)',fc);HL(xf,xe,(f.top+f.bot)/2,'50% EQUILIBRIUM',{d:[1,4],col:fc,a:.8,in:true});
+   TX(xf+4,y(f.top)-6,(up?'BULLISH iFVG':'BEARISH iFVG')+' · iFVG HIGH '+fpx(f.top),'left',fc,8);TX(xf+4,y(f.bot)+7,'iFVG LOW '+fpx(f.bot),'left',fc,8)}
+  const en=S.en&&S.en[R.main],sg=en&&en.sig;
+  if(sg){const xi=xOf(sg.i),xe=Math.min(G.pX1,(sg.j!=null&&sg.j>sg.i?xOf(sg.j):xi+bw*30)+bw*4);
+   if(STX.t){sg.tps.forEach((t,ix)=>{const on=ix===R.P.ts-1;HL(xi,xe,t.v,'TP'+(ix+1)+' · '+t.n+' · '+fpx(t.v),{d:on?null:[6,3],col:'#3ddc97',a:on?.95:.65,w:on?1.4:1})})}
+   if(STX.s)HL(xi,xe,sg.sl,'Stop '+fpx(sg.sl),{d:[4,3],col:DN,a:.9});
+   if(STX.e)HL(xi,xe,sg.e,'Entry '+fpx(sg.e)+' · 1:'+(Math.abs(sg.tp-sg.e)/Math.abs(sg.e-sg.sl)).toFixed(2),{col:'#e6ecf7',a:.85})}}
+ /* higher timeframe structure, drawn apart from the execution timeframe */
+ if(Hv&&R.H&&R.H.last&&R.H.last.acc){const hs=R.H.last,A=hs.acc,col='#b48cff',t0=R.H.HB[A.i0].t,xa=m.xT(t0);
+  HL(xa,G.pX1,A.h,R.H.nm.toUpperCase()+' ACC HIGH',{d:[2,4],col,a:.7,in:true});HL(xa,G.pX1,A.l,R.H.nm.toUpperCase()+' ACC LOW',{d:[2,4],col,a:.7,in:true})}
+ stSigs(c,G,m,xOf,y,bw,B,R.sigs);const st=stStats(R.sigs);
+ const L=R.sets.length?R.sets[R.sets.length-1]:null,n=B.length,stale=L&&L.stage!=='acc'&&(n-1-L.ei)>R.P.L*2;
+ let phase='No valid setup',bias='Neutral',ent='Waiting for accumulation',col='#8e9ab2',note='';
+ if(L&&!stale){const en=L.en&&L.en[R.main],sg=en&&en.sig;
+  if(L.stage==='acc'){phase='Accumulation';ent='Waiting for a liquidity sweep'}
+  else if(L.stage==='sweep'){phase='Manipulation';bias=L.dir>0?'Bullish (sell-side swept)':'Bearish (buy-side swept)';ent=L.st}
+  else if(L.stage==='disp'){phase='Distribution';bias=L.dir>0?'Bullish':'Bearish';ent=L.st}
+  else if(L.stage==='ready'){bias=L.dir>0?'Bullish':'Bearish';if(sg){phase=sg.res==='OPEN'?'Distribution':'Completed';ent=sg.res==='OPEN'?(L.dir>0?'Buy signal':'Sell signal'):(L.dir>0?'Buy signal · ':'Sell signal · ')+(sg.res==='TP'?'target hit':sg.res==='SL'?'stopped out':'closed')}
+   else if(en&&en.term){phase='Completed';ent=en.st}else{phase='Distribution';ent=R.live&&R.live.touch?'Entry zone reached (candle still open)':'Waiting for the retracement'}}
+  else{phase='No valid setup';ent=L.st}
+  col=bias[0]==='B'&&bias[1]==='u'?'#19f0c8':bias[0]==='B'?'#ff6fa5':'#8e9ab2'}
+ else if(L)ent='Waiting for accumulation';
+ const rows=[['Current phase',phase,'#c9d2e6'],['Directional bias',bias,col]];
+ const A=L&&!stale&&L.stage!=='fail'?L.acc:null;
+ rows.push(['Accumulation',A?fpx(A.l)+' – '+fpx(A.h)+' · '+fpx(A.w):'none',A?'#7fb0ff':'#8e9ab2']);
+ rows.push(['Manipulation',L&&!stale&&L.sw?(L.dir>0?'sell-side':'buy-side')+' swept · '+(L.disp!=null?'confirmed':L.stage==='unconf'?'unconfirmed':'pending'):'-']);
+ rows.push(['Distribution',L&&!stale&&L.disp!=null?(L.dir>0?'Bullish':'Bearish')+' · displacement ✓':'-']);
+ const z=L&&!stale&&L.stage==='ready'?L.z:null;let rt='-',ds='-';
+ if(z){const cur=B[n-1].c,span=z.top-z.bot||1,p=L.dir>0?(z.top-cur)/span*100:(cur-z.bot)/span*100;rt=Math.max(0,p).toFixed(0)+'% into the zone';const dd=L.dir>0?cur-z.top:z.bot-cur;ds=dd>0?fpx(dd)+' away':'inside / through'}
+ rows.push(['iFVG',z?(L.dir>0?'Bullish ':'Bearish ')+'· '+fpx(z.bot)+' – '+fpx(z.top):(L&&!stale&&L.stage==='disp'?'not formed yet':'-'),z?(L.dir>0?'#19f0c8':'#ff6fa5'):'#8e9ab2']);
+ rows.push(['Retracement',z?rt+' · '+ds:'-']);rows.push(['Entry',ent,phase==='Distribution'&&/signal/.test(ent)?col:'#c9d2e6']);
+ const H=R.H;rows.push(['Higher timeframe',!H?'single timeframe mode':H.short?H.nm+': not enough history':(()=>{const l=H.cf.length?H.cf[H.cf.length-1]:null;return H.nm+': '+(l?(l.dir>0?'bullish':'bearish')+' AMD':'no confirmed AMD')+(R.P.ht==='req'?' · required':' · context')})(),H&&H.cf&&H.cf.length?(H.cf[H.cf.length-1].dir>0?'#19f0c8':'#ff6fa5'):'#8e9ab2']);
+ const mk=k=>{const o=R.byMode[k];return o.n?o.n+'·'+Math.round(100*o.w/o.n)+'%':'0'};
+ rows.push(['Entry models (1st·50%·full)',mk('first')+' · '+mk('mid')+' · '+mk('full')]);
+ const ss=Object.keys(R.bySes).map(k=>k+' '+R.bySes[k].n+'·'+Math.round(100*R.bySes[k].w/R.bySes[k].n)+'%').join(' · ');rows.push(['Sessions',ss||'-']);
+ rows.push(['Trades','long '+R.nL+' · short '+R.nS]);
+ stPanel(c,G,'AMD x iFVG','#3b82f6',rows,st,'Accumulation, manipulation, distribution, entry on the iFVG retracement. Closed candles only. Untested: check the Strategy lab on real data.')}
+STR.stAm={calc:amCalc,draw:amDraw};
+{const N=(k,l,mn,st)=>FD[k]={t:'num',k,l,min:mn,step:st||1},C=(k,l)=>FD[k]={t:'chk',k,l},Sel=(k,l,o)=>FD[k]={t:'sel',k,l,o};
+ C('stAm','Show AMD x iFVG');
+ N('amL','Accumulation lookback (bars, 0 = automatic for the timeframe)',0,1);N('amRg','Maximum range width (× ATR)',1,.5);N('amRn','Minimum range width (× ATR)',.3,.1);N('amPc','Move needed before the range (× ATR, 0 = off)',0,.25);
+ N('amSw','Price must reclaim within (bars)',1,1);N('amMd','Deepest sweep allowed (share of the range)',.1,.05);N('amDw','Displacement must come within (bars after the reclaim)',1,1);N('amDp','Displacement candle body (× ATR)',.2,.1);
+ N('amFg','Smallest fair value gap (× ATR)',0,.05);Sel('amCf','iFVG is confirmed when',[['close','a candle closes beyond the far edge of the gap'],['mid','a candle closes beyond the middle of the gap'],['two','two candles close beyond the far edge']]);N('amFw','iFVG must form within (bars after the displacement)',1,1);
+ Sel('amEm','Entry model',[['mid','50% iFVG retracement'],['first','First touch of the iFVG'],['full','Full iFVG retracement']]);N('amEw','Retracement must come within (bars)',2,1);
+ Sel('amSt','Stop loss',[['sweep','Beyond the manipulation extreme'],['zone','Beyond the iFVG (structural invalidation)']]);N('amSk','Stop buffer (× ATR)',0,.05);
+ Sel('amTg','Targets',[['liq','Liquidity: swing highs/lows, equal highs/lows, accumulation edge, previous day and week'],['rr','Fixed multiples of risk (1R, 2R, 3R)']]);Sel('amTs','Trade is simulated to',[['2','TP2'],['1','TP1'],['3','TP3']]);N('amMr','Minimum room to that target (× risk)',.5,.25);
+ N('amBe','Move stop to break-even at (R, 0 = off)',0,.25);N('amMx','Close the trade after (bars)',10,10);
+ Sel('amHt','Analysis mode',[['off','Single timeframe: analyse only the chart timeframe'],['ctx','Multi-timeframe: show the higher-timeframe AMD as context'],['req','Multi-timeframe: trade only in the higher-timeframe direction']]);Sel('amHf','Higher timeframe',[['auto','Automatic for the chart'],['15m','15 minute'],['1h','1 hour'],['4h','4 hour'],['1d','Daily'],['1w','Weekly']]);
+ C('amPh','Show AMD phases (accumulation, manipulation, distribution)');C('amLq','Show liquidity levels');C('amFv','Show FVG / iFVG');C('amHv','Show higher-timeframe analysis (multi-timeframe mode)');
+ TNAME.stAm='AMD x iFVG';TABS2.stAm=['#General','stAm','stInfo','stCost','stN','#Analysis mode','amHt','amHf','#Show on chart','amPh','amLq','amFv','amHv','#Accumulation','amL','amRg','amRn','amPc','#Manipulation','amSw','amMd','#Distribution','amDw','amDp','#iFVG','amFg','amCf','amFw','#Entry','amEm','amEw','#Stop and target','amSt','amSk','amTg','amTs','amMr','amBe','amMx',];
+ TABON.stAm='stAm';IXTAB.stAm='stAm';IXKW.stAm='amd ifvg inverse fair value gap accumulation manipulation distribution liquidity sweep power of 3 po3 displacement retracement';
+ const nd={stAm:false,amL:0,amRg:5,amRn:1.2,amPc:1.5,amSw:6,amMd:.75,amDw:8,amDp:.8,amFg:.1,amCf:'close',amFw:10,amEm:'mid',amEw:24,amSt:'sweep',amSk:.1,amTg:'liq',amTs:'2',amMr:1.5,amBe:0,amMx:150,amHt:'off',amHf:'auto',amPh:true,amLq:true,amFv:true,amHv:true};Object.assign(DEF,nd);for(const k in nd)if(cfg[k]===undefined)cfg[k]=nd[k];
+ IXI.push(['Strategies','stAm','AMD x iFVG','Accumulation, manipulation, distribution: liquidity sweep, displacement, inverse fair value gap retracement entry, any timeframe',null,'#3b82f6']);
+ FD.stAmE={t:'chk',k:'stAmE',l:'Show entry'};FD.stAmS={t:'chk',k:'stAmS',l:'Show stop loss'};FD.stAmT={t:'chk',k:'stAmT',l:'Show targets (TP1, TP2, TP3)'};TABS2.stAm.push('#Trade plan on chart','stAmE','stAmS','stAmT');DEF.stAmE=DEF.stAmS=DEF.stAmT=true;for(const k of['E','S','T'])if(cfg['stAm'+k]===undefined)cfg['stAm'+k]=true}
 /* ================= sal · strategy alerts: every strategy can alert on the things it is built around ================= */
 ALT.st='Strategy';
 const SALE={_g:[['entry','New trade signal'],['exit','Trade closed (target, stop or trail)']],
@@ -4358,10 +4550,10 @@ function salEval(a){const B=S.bars,n=B.length;if(n<60)return null;const id=a.stI
  else if(ev==='bias'){const b=v.bias;if(a.p0!=null&&a.p0!==b&&!first)msg=(v.xo?'Breakout confirmed ':'Trend now ')+(b>0?'UP':b<0?'DOWN':'NONE')+' · '+tf;a.p0=b==null?0:b}
  a.base=true;return msg}
 function salPush(a,m){try{const c=pushChat();if(!c)return;fetch(pushBase()+'/api/tg/say',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat:c,text:(a.name?a.name+'\n':'')+m})}).catch(()=>{})}catch(e){}}
-function salTick(){alLoad();const here=AL.l.filter(a=>a.active&&a.type==='st'&&a.sym===cfg.sym&&a.tf===cfg.tf);if(!here.length||S.rp!=null)return;let dirty=false;
+function salTick(){alLoad();const here=AL.l.filter(a=>a.active&&a.type==='st'&&a.sym===cfg.sym&&a.tf===cfg.tf&&!(salSrv(a.stId,a.ev,a.sym)&&pushKey()));if(!here.length||S.rp!=null)return;let dirty=false;
  for(const a of here){let m=null;try{m=salEval(a)}catch(e){}if(a._d){dirty=true;delete a._d}if(m){const sn=(a._gap>3&&a._pbt)?'While the app was closed (since '+stWhen(a._pbt)+'): ':'';m=sn+m+' · candle '+stWhen(S.bars[S.bars.length-2].t);alSave();dirty=false;alFire(a,m);salPush(a,m)}}if(dirty)alSave()}
 setInterval(()=>{try{salTick()}catch(e){}},1500);
-function salSrv(id,ev,sym){return(id==='stXv'&&(ev==='orbSet'||ev==='bias')||id==='stOrb'&&ev==='orbSet')&&!isBQ(sym)&&!isDV(sym)&&!isHL(sym)}
+function salSrv(id,ev,sym){return id!=='crt'&&!isDV(sym)&&(typeof STR!=='undefined'&&!!STR[id])}
 function salHtml(){const have=(id,ev)=>AL.l.some(a=>a.active&&a.type==='st'&&a.stId===id&&a.ev===ev&&a.sym===cfg.sym&&a.tf===cfg.tf);
  const blk=(id,name)=>{const cl=e=>salSrv(id,e,cfg.sym)?' \u2601':'';const evs=(SALE[id]||[]).concat(id==='crt'?[]:SALE._g);return`<div class="alsym">${name}</div><div class="alg w">${evs.map(e=>`<button class="alc ${have(id,e[0])?'on':''}" data-sta="${id}|${e[0]}">${e[1]}${cl(e[0])}</button>`).join('')}</div>`};
  return`<div class="alnote">Tap to switch an alert on or off for <b>${symBase(cfg.sym)} · ${cfg.tf}</b>. Each one is checked when a candle closes (no repainting), and the strategy does not need to be shown on the chart. Alerts marked \u2601 (opening range set / breakout on Binance coins) are also checked by the server, so they reach Telegram with the app closed. The others are checked while the app is open and are sent to Telegram too if you connected it (Alerts, Push tab).</div>`+blk('crt','CRT (candle range theory)')+Object.keys(STR).filter(id=>id!=='stLab'&&id!=='stGex'&&id!=='stRsi'||id==='stRsi').filter(id=>id!=='stLab'&&id!=='stGex').map(id=>blk(id,TNAME[id]||id)).join('')}
@@ -4615,7 +4807,7 @@ async function csvLong(){const tf=cfg.tf,sym=cfg.sym;if(!NATIVE.has(tf)||!S.rest
 {const _at=addTrade;addTrade=function(tr){if(S.feed!=='demo'&&S.bars.length){const lc=S.bars[S.bars.length-1].c;if(lc>0&&tr&&Math.abs(tr.p/lc-1)>.35)return}_at(tr)}}
 /* ---- plans: Pro-only features (the server also withholds footprint / big-trade / depth data from Free accounts) ---- */
 {
-const PRO_K={mom:'Momentum',imb:'Imbalances',stk:'Stacked imbalances',prof:'Absolute delta profile',cvd:'CVD',big:'Whale bubbles',bubbles:'Volume bubbles',sigOn:'Edge signals',read:'Order Flow Read',heat:'Liquidity trail',hm:'Liquidity heatmap',stFm:'Fractal Model',stMm:'MMXM',stOrb:'ORB strategy',stOl:'OHLC / OLHC model',stC2:'CRT 2.0',stLr:'8AM LRM',stSb:'Session breakout',stTrend:'Trend following',stPb:'Pullback strategy',stBr:'Break and retest',stRg:'Range trading',stCar:'Carry strategy',crt:'CRT',stBk:'Range breakout',stLab:'Strategy lab',stXv:'XEROVANT strategy',stGex:'Gamma exposure'};
+const PRO_K={mom:'Momentum',imb:'Imbalances',stk:'Stacked imbalances',prof:'Absolute delta profile',cvd:'CVD',big:'Whale bubbles',bubbles:'Volume bubbles',sigOn:'Edge signals',read:'Order Flow Read',heat:'Liquidity trail',hm:'Liquidity heatmap',stFm:'Fractal Model',stMm:'MMXM',stOrb:'ORB strategy',stOl:'OHLC / OLHC model',stC2:'CRT 2.0',stLr:'APEX-8',stAm:'AMD x iFVG',stSb:'Session breakout',stTrend:'Trend following',stPb:'Pullback strategy',stBr:'Break and retest',stRg:'Range trading',stCar:'Carry strategy',crt:'CRT',stBk:'Range breakout',stLab:'Strategy lab',stXv:'XEROVANT strategy',stGex:'Gamma exposure'};
 const PRO_M={footprint:'Footprint chart',tpo:'TPO chart'};
 const isPro=()=>{try{const P=window.parent;if(P===window||!('XV_PLANS' in P))return true;return !P.XV_PLANS||P.XV_PLAN==='pro'}catch(e){return true}};
 const upsell=n=>{try{if(parent.XV_UPSELL)parent.XV_UPSELL(n);else toast(n+' is a Pro feature')}catch(e){toast(n+' is a Pro feature')}};
@@ -4672,6 +4864,45 @@ try{if(localStorage.getItem('xv_test')){window.XT=window.XT||{};Object.assign(wi
  const _sf=startFeed;startFeed=function(){const r=_sf.apply(this,arguments);nameSync();return r};
  const _sc2=syncChrome;syncChrome=function(){const r=_sc2.apply(this,arguments);nameSync();return r};
  setInterval(nameSync,800)}
+/* ---------- layout for every screen: phones (Android / iPhone), tablets and desktop; and a cleaner Indicators sheet ---------- */
+{const st=document.createElement('style');st.textContent=`
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+input,select,textarea{font-size:max(16px,1em)}
+:focus-visible{outline:2px solid #19f0c8;outline-offset:2px}
+button,[role=button],.xr,.xt{touch-action:manipulation}
+.xss{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right));overscroll-behavior:contain}
+.xsb{overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+@media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+@media(min-width:760px){
+ .xss{left:50%;right:auto;transform:translateX(-50%);width:min(780px,92vw);bottom:3vh;max-height:92vh;border-radius:22px;border:1px solid rgba(25,240,200,.3)}
+ #ix .xss{width:min(980px,94vw)}
+ #ix #ixl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ #ix #ixl>.alnote{grid-column:1/-1}
+ .xr:hover{border-color:rgba(25,240,200,.4)}
+}
+@media(min-width:1280px){#ix .xss{width:min(1120px,90vw)}#ix #ixl{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(hover:hover){.xr{cursor:pointer}button{cursor:pointer}}
+/* indicators: compact rows, readable titles, two-line descriptions */
+#ix .xsb{padding-top:2px}
+#ix #ixl{display:grid;gap:8px}
+@media(max-width:759px){#ix #ixl{grid-template-columns:minmax(0,1fr)}}
+#ix .xr{display:flex;align-items:center;gap:8px;padding:9px 9px 9px 10px;border-radius:14px;min-width:0}
+#ix .xr .xi{width:34px;height:34px;border-radius:10px;flex:none}
+#ix .xr .xm{flex:1;min-width:0}
+#ix .xr .xm b{display:flex;flex-wrap:wrap;align-items:center;gap:3px 7px;font:650 14px/1.25 Inter,system-ui,sans-serif}
+#ix .xr .xm b *{font-size:9px}
+#ix .xr .xm small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11.5px;line-height:1.35;margin-top:3px;color:#8b98b8}
+#ix .xr .xst{display:flex;align-items:center;gap:0;flex:none}
+#ix .xr .ixg,#ix .xr .ixf{width:32px;height:34px;padding:0;display:grid;place-items:center;border-radius:10px}
+#ix .xr .xw{flex:none;display:flex;align-items:center}
+#ix .xr.on{box-shadow:inset 3px 0 0 #19f0c8}
+#ix .ixt{padding-bottom:8px;scroll-snap-type:x proximity}
+#ix .ixt button{scroll-snap-align:start;padding:8px 12px;font-size:12.5px;border-radius:999px}
+#ix .ixs{position:sticky;top:0;z-index:2;backdrop-filter:blur(6px)}
+#ix .ixn{padding:10px 12px;margin-bottom:10px}
+@media(max-width:420px){#ix .xr .xi{width:30px;height:30px}#ix .ixn svg{display:none}}
+`;document.head.appendChild(st)}
 
 /* ---------------- drawings, tools, zoom ---------------- */
 const COL='#8ab4ff',drKey=()=>'xv_dr_'+cfg.sym;

@@ -239,7 +239,7 @@ const AL = new Map();                  // sym -> [{id,chat,type,val,dir,side,onc
 const sent = new Map();                // chat -> [timestamps] (rate limit)
 try { db.exec('ALTER TABLE alerts ADD COLUMN x TEXT'); } catch (e) { /* column exists */ }
 const qAlDel = db.prepare('DELETE FROM alerts WHERE chat=?'), qAlPut = db.prepare('INSERT OR REPLACE INTO alerts(id,chat,sym,type,val,dir,side,once,name,created,x) VALUES(?,?,?,?,?,?,?,?,?,?,?)'), qAlOff = db.prepare('DELETE FROM alerts WHERE chat=? AND id=?');
-function alLoad() { const keep = new Map(); for (const [sy, l] of AL) for (const a of l) keep.set(a.chat + '|' + a.id + '|' + sy, a); AL.clear(); for (const r of db.prepare('SELECT * FROM alerts').all()) { if (!AL.has(r.sym)) AL.set(r.sym, []); let x = {}; try { x = JSON.parse(r.x || '{}'); } catch {} const o = keep.get(r.chat + '|' + r.id + '|' + r.sym); AL.get(r.sym).push({ ...r, ...x, px: o ? o.px : null, last: o ? o.last : 0, bt: o ? o.bt : undefined, day: o ? o.day : undefined, setDay: o ? o.setDay : undefined, upDay: o ? o.upDay : undefined, dnDay: o ? o.dnDay : undefined }); } }
+function alLoad() { const keep = new Map(); for (const [sy, l] of AL) for (const a of l) keep.set(a.chat + '|' + a.id + '|' + sy, a); AL.clear(); for (const r of db.prepare('SELECT * FROM alerts').all()) { if (!AL.has(r.sym)) AL.set(r.sym, []); let x = {}; try { x = JSON.parse(r.x || '{}'); } catch {} const o = keep.get(r.chat + '|' + r.id + '|' + r.sym); AL.get(r.sym).push({ ...r, ...x, px: o ? o.px : null, last: o ? o.last : 0, bt: o ? o.bt : undefined, day: o ? o.day : undefined, setDay: o ? o.setDay : undefined, upDay: o ? o.upDay : undefined, dnDay: o ? o.dnDay : undefined, seen: o ? o.seen : undefined, base: o ? o.base : undefined, p0: o ? o.p0 : undefined, sbk: o ? o.sbk : undefined, _d: undefined }); } }
 async function tgSend(chat, text) {
   if (!TG || /^\d{15}$/.test(chat)) return false;   // 15-digit codes are phone-notification devices, not Telegram chats
   const now = Date.now(), l = (sent.get(chat) || []).filter(t => now - t < 3600000);
@@ -352,6 +352,50 @@ function alClock() {
   }
 }
 setInterval(alClock, 15000);
+
+/* ---------- strategy alerts, server side: the app's own strategy code runs here (stcore.js) on fresh candles, so they reach you with the app closed ---------- */
+let STC = null; try { STC = require('./stcore.js'); } catch (e) { log('stcore not loaded', e.message); }
+const STB = new Map(), IVS = { '1m': 1, '3m': 3, '5m': 5, '15m': 15, '30m': 30, '1h': 60, '2h': 120, '4h': 240, '1d': 1440 };
+async function stBars(sym, tf) {
+  const key = sym + '|' + tf, now = Date.now(), c = STB.get(key); if (c && c.t > now - 25000) return c.p;
+  const ms = IVS[tf] * 60000, p = (async () => {
+    if (symOf(sym)) {
+      const k = await jget('/api/v3/klines?symbol=' + sym + '&interval=' + tf + '&limit=900');
+      return k.map(x => ({ t: +x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5], buy: +x[9], sell: +x[5] - +x[9] }));
+    }
+    if (/^bq:/i.test(sym)) {
+      const raw = sym.slice(3).toUpperCase(); let rows;
+      if (/=F$/.test(raw)) rows = await yfBars(raw, tf, 900); else if (/^[A-Z]{6}$/.test(raw)) { rows = await fxcmBars(raw, tf, 900); if (!rows.length) rows = await yfBars(raw + '=X', tf, 900); } else rows = [];
+      const out = rows.map(b => { const t = Date.parse(b.openTime), v = +b.tickVolume || 0; return { t, o: +b.open, h: +b.high, l: +b.low, c: +b.close, v, buy: v / 2, sell: v / 2 }; });
+      if (out.length) { const l = out[out.length - 1], t = Math.floor(now / ms) * ms; if (l.t < t) out.push({ t, o: l.c, h: l.c, l: l.c, c: l.c, v: 0, buy: 0, sell: 0 }); }
+      return out;
+    }
+    const r = await fetch('https://api.hyperliquid.xyz/info', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'candleSnapshot', req: { coin: sym, interval: tf, startTime: now - 900 * ms, endTime: now } }), signal: AbortSignal.timeout(12000) });
+    if (!r.ok) throw new Error('HL ' + r.status); const k = await r.json();
+    return (Array.isArray(k) ? k : []).map(x => ({ t: +x.t, o: +x.o, h: +x.h, l: +x.l, c: +x.c, v: +x.v, buy: +x.v / 2, sell: +x.v / 2 }));
+  })();
+  STB.set(key, { t: now, p }); p.catch(() => STB.delete(key)); if (STB.size > 80) for (const [k2, v] of STB) if (v.t < now - 120000) STB.delete(k2);
+  return p;
+}
+let stBusy = false;
+async function stTick() {
+  if (stBusy || !STC) return; stBusy = true;
+  try {
+    const now = Date.now();
+    for (const [sym, l] of AL) for (let i = l.length - 1; i >= 0; i--) {
+      const a = l[i]; if (a.type !== 'st' || !IVS[a.tf]) continue;
+      const ms = IVS[a.tf] * 60000, bk = Math.floor(now / ms) * ms;
+      if (a.sbk === bk || now - bk < 6000) continue;            // once per candle, a few seconds after it closed
+      a.sbk = bk;
+      try {
+        const bars = await stBars(sym, a.tf); if (!bars || bars.length < 80) continue;
+        const msg = STC.evalAlert(a, bars);
+        if (msg && now - (a.last || 0) > 3000) { a.last = now; alertOut(a, '\u{1F4C8} ' + nm(sym) + ' \u00b7 ' + a.tf + '\n' + msg); }
+      } catch (e) { log('stTick', a.stId, sym, e.message); }
+    }
+  } finally { stBusy = false; }
+}
+setInterval(stTick, 20000);
 
 /* ---------- Deriv + Biquote price alerts, server side (work with the app closed) ----------
    Only the symbols that have an active price alert are watched. A closed market sends no ticks, so nothing can fire falsely at the weekend;
@@ -599,6 +643,12 @@ const handler = (req, res) => {
     if (!b || !/^-?\d{4,20}$/.test(String(b.chat || '')) || !Array.isArray(b.alerts)) return send(req, res, 400, { error: 'bad request' });
     const chat = String(b.chat); qAlDel.run(chat); let n = 0, skipped = 0;
     for (const a of b.alerts.slice(0, 50)) {
+      if (a && a.type === 'st') {
+        const ssym = String(a.sym || ''), okSym = symOf(ssym) || (/^[A-Za-z0-9]+:[A-Za-z0-9._\-=]{1,24}$/.test(ssym) && !/^dv:/i.test(ssym));
+        if (!STC || !a.active || !okSym || !STC.ids.includes(a.stId) || a.stId === 'crt' || !/^[a-z0-9]{1,12}$/i.test(String(a.ev || '')) || !/^\d{1,2}[mhd]$/.test(String(a.tf || ''))) { skipped++; continue; }
+        const cf = {}; if (a.cf && typeof a.cf === 'object') for (const k of Object.keys(a.cf).slice(0, 120)) { const v = a.cf[k]; if (/^[A-Za-z0-9_]{1,24}$/.test(k) && (typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && v.length <= 40))) cf[k] = v; }
+        qAlPut.run(String(a.id).slice(0, 40), chat, symOf(ssym) || ssym, 'st', 0, 'any', 'any', 0, String(a.name || '').slice(0, 80), Date.now(), JSON.stringify({ tz: isFinite(+b.tz) && b.tz !== null && b.tz !== '' ? +b.tz : 2, tf: String(a.tf), stId: String(a.stId), ev: String(a.ev), cf })); n++; continue;
+      }
       const ex = extOf(a.sym), sym = ex ? (['px', 'time'].includes(a.type) ? ex : null) : symOf(a.sym); if (!sym || !a.active || !['px', 'whale', 'time', 'close', 'delta', 'lvl', 'orb'].includes(a.type) || (['px', 'whale', 'delta', 'orb'].includes(a.type) && !(+a.val > 0)) || (a.type === 'lvl' && !LVN[a.lv]) || (a.type === 'time' && !/^\d\d:\d\d$/.test(String(a.hhmm || '')))) { skipped++; continue; }
       qAlPut.run(String(a.id).slice(0, 40), chat, sym, a.type, +a.val || 0, a.dir || 'any', a.side || 'any', a.once === false ? 0 : 1, String(a.name || '').slice(0, 80), Date.now(), JSON.stringify({ tz: isFinite(+b.tz) && b.tz !== null && b.tz !== '' ? +b.tz : 2, hhmm: a.hhmm || '', label: String(a.label || '').slice(0, 40), tf: String(a.tf || '15m').slice(0, 4), lv: a.lv || '', ses: ['ny', 'ldn', 'day'].includes(a.ses) ? a.ses : 'ny', win: Math.min(24, Math.max(.5, +a.win || 4)) })); n++;
     }
@@ -653,4 +703,4 @@ async function main() {
   if (!process.env.NO_BACKFILL) { backfillAll().catch(e => log('backfill', e.message)); setInterval(() => backfillAll().catch(() => {}), 6 * 3600 * 1000); }
 }
 if (require.main === module) main();
-module.exports = { fxcmBars, fxParse, yfBars, yfQuote, extSync, bqTick, extOf, depth, Agg, zipEntry, parseCsv, fp, db, alertTrade, alLoad, AL, alClock, dayLevels, qAlPut };
+module.exports = { stTick, STB, fxcmBars, fxParse, yfBars, yfQuote, extSync, bqTick, extOf, depth, Agg, zipEntry, parseCsv, fp, db, alertTrade, alLoad, AL, alClock, dayLevels, qAlPut };
