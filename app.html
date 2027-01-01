@@ -4594,7 +4594,7 @@ wlRender=function(){
  <div class="wlq"><input id="wlq" placeholder="Filter this list" value="${WLQ.replace(/"/g,'')}" autocomplete="off"></div>
  <div class="wls1">${[['man','My order'],['az','A–Z'],['up','Gainers'],['dn','Losers']].map(([k,l])=>`<button class="${sort===k?'on':''}" data-wlsort="${k}">${l}</button>`).join('')}</div>
  <div class="ivg ivr" style="margin:8px 0"><button data-wla="add">＋ Add pair</button><button data-wla="cur">＋ ${symBase(cfg.sym)}</button><button data-wla="ren">✎ Rename</button><button data-wla="del" style="color:#ff6b8b">Delete list</button></div>
- ${rows.length?rows.map(r=>{const s=r.s,cl=wlClosed(s),c=r.c,w=c?Math.min(50,Math.abs(c.v)/mx*50):0;return`<div class="xr ${s===cfg.sym?'cur':''}" data-wls="${s}" style="cursor:pointer"><span class="xm"><b>${symBase(s)}<span class="wlb ${cl?'cl':'op'}">${cl?'CLOSED':'OPEN'}</span></b><small>${wlKind(s)}${c?' · '+c.tag:''}</small><span class="wlbar"><i style="${c&&c.v>=0?'left:50%;background:#19f0c8':'right:50%;background:#ff3d8b'};width:${w}%"></i></span></span><span class="xst" style="text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:2px;font:600 13px JetBrains Mono,monospace">${wlPx(s).replace(/<small style="color:[^>]*>[^<]*<\/small>/,c?`<small style="color:${c.v>=0?'#19f0c8':'#ff3d8b'}">${c.v>=0?'+':''}${c.v.toFixed(2)}%</small>`:'')}</span>${mv?`<span class="wlmv"><button data-wlmv="${r.i}|-1" aria-label="Up">▲</button><button data-wlmv="${r.i}|1" aria-label="Down">▼</button></span>`:''}<button data-wlx="${s}" aria-label="Remove" style="background:none;border:0;color:#7c8aa8;font-size:16px;padding:6px 10px">✕</button></div>`}).join(''):`<div class="alnote" style="padding:16px">${q?'No match in this list.':'This list is empty. Tap “Add pair” to pick from every market.'}</div>`}
+ ${rows.length?'<div class="wlrows">'+rows.map(r=>{const s=r.s,cl=wlClosed(s),c=r.c,w=c?Math.min(50,Math.abs(c.v)/mx*50):0;return`<div class="xr ${s===cfg.sym?'cur':''}" data-wls="${s}" style="cursor:pointer"><span class="wlav">${symBase(s).replace(/[^A-Za-z0-9]/g,'').slice(0,3).toUpperCase()}</span><span class="xm"><b>${symBase(s)}<span class="wlb ${cl?'cl':'op'}">${cl?'CLOSED':'OPEN'}</span></b><small>${wlKind(s)}${c?' · '+c.tag:''}</small><span class="wlbar"><i style="${c&&c.v>=0?'left:50%;background:#19f0c8':'right:50%;background:#ff3d8b'};width:${w}%"></i></span></span><span class="xst" style="text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:2px;font:600 13px JetBrains Mono,monospace">${wlPx(s).replace(/<small style="color:[^>]*>[^<]*<\/small>/,c?`<small style="color:${c.v>=0?'#19f0c8':'#ff3d8b'}">${c.v>=0?'+':''}${c.v.toFixed(2)}%</small>`:'')}</span>${mv?`<span class="wlmv"><button data-wlmv="${r.i}|-1" aria-label="Up">▲</button><button data-wlmv="${r.i}|1" aria-label="Down">▼</button></span>`:''}<button data-wlx="${s}" aria-label="Remove" style="background:none;border:0;color:#7c8aa8;font-size:16px;padding:6px 10px">✕</button></div>`}).join('')+'</div>':`<div class="alnote" style="padding:16px">${q?'No match in this list.':'This list is empty. Tap “Add pair” to pick from every market.'}</div>`}
  ${pop.length?`<div class="xh">Quick add</div><div class="wlsg">${pop.map(s=>`<button data-wlqa="${s}">＋ ${symBase(s)}</button>`).join('')}</div>`:''}
  <div class="alnote" style="padding:8px 2px;font-size:11px">Prices update every few seconds. “Session” change counts from when you first opened this list, not from the daily open.</div>`;
  const i=d.querySelector('#wlq');i.oninput=()=>{WLQ=i.value;const p=i.selectionStart;wlRender();const n=$('#wlq');n.focus();try{n.setSelectionRange(p,p)}catch(e){}};
@@ -4902,6 +4902,68 @@ button,[role=button],.xr,.xt{touch-action:manipulation}
 #ix .ixs{position:sticky;top:0;z-index:2;backdrop-filter:blur(6px)}
 #ix .ixn{padding:10px 12px;margin-bottom:10px}
 @media(max-width:420px){#ix .xr .xi{width:30px;height:30px}#ix .ixn svg{display:none}}
+`;document.head.appendChild(st)}
+
+/* ---------- settings drawer + watchlists: one look with the Indicators sheet ---------- */
+{const st=document.createElement('style');st.textContent=`
+#drawer{width:min(480px,100%);background:linear-gradient(180deg,rgba(12,17,30,.985),rgba(5,8,15,.995));border-left:1px solid rgba(25,240,200,.22);box-shadow:-24px 0 60px rgba(0,0,0,.55);padding-left:env(safe-area-inset-left)}
+#dh{padding:14px 16px 8px}
+#dh h2{font:700 12.5px 'JetBrains Mono',monospace;letter-spacing:.3em;display:flex;align-items:center;gap:10px}
+#dh h2::before{content:"";width:8px;height:8px;border-radius:50%;background:#19f0c8;box-shadow:0 0 12px #19f0c8}
+#dt{gap:6px;padding:6px 16px 10px;border-bottom:1px solid rgba(130,160,230,.14);overflow-x:auto;scrollbar-width:none;flex:none}
+#dt::-webkit-scrollbar{display:none}
+#dt button{flex:0 0 auto;padding:7px 13px;border-radius:999px;border:1px solid rgba(130,160,230,.16);background:rgba(255,255,255,.03);font-size:13px;color:#9fb0cc;white-space:nowrap}
+#dt button.on{color:#04101a;background:linear-gradient(135deg,#19f0c8,#5fd8ff);border-color:transparent;font-weight:700}
+#dsrw{padding:10px 16px 0!important}
+#dsr{border-radius:12px!important;padding:11px 12px 11px 38px!important;background:rgba(255,255,255,.05) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b98b8' stroke-width='2' stroke-linecap='round'><circle cx='11' cy='11' r='7'/><path d='m20 20-3.5-3.5'/></svg>") no-repeat 12px 50%!important}
+#db{padding:2px 16px 24px;overscroll-behavior:contain}
+.fh{display:flex;align-items:center;gap:10px;margin:22px 0 4px;font:700 10.5px 'JetBrains Mono',monospace;letter-spacing:.22em;color:#19f0c8}
+.fh::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,rgba(25,240,200,.32),transparent)}
+.fr{min-height:50px;padding:8px 2px;border-bottom:1px solid rgba(130,160,230,.08);font-size:14px;line-height:1.3;cursor:pointer}
+.fr>span{flex:1;min-width:0}
+.fr input[type=number],.fr select,.fr input[type=text]{width:auto;min-width:104px;max-width:min(56%,230px);background:rgba(255,255,255,.05);border:1px solid rgba(130,160,230,.22);border-radius:10px;padding:9px 10px;color:var(--tx);text-overflow:ellipsis}
+.fr input[type=number]{width:112px}
+.fr select{width:min(56%,230px)}
+.fr input[type=range]{width:min(48%,180px)}
+.fr input[type=checkbox]{appearance:none;-webkit-appearance:none;width:42px;height:24px;border-radius:999px;background:rgba(255,255,255,.15);position:relative;flex:none;transition:background .15s;border:0;cursor:pointer}
+.fr input[type=checkbox]::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .15s,background .15s}
+.fr input[type=checkbox]:checked{background:#19f0c8}.fr input[type=checkbox]:checked::after{transform:translateX(18px);background:#04101a}
+.fr .sw{width:38px;height:28px;border-radius:9px;border:1px solid rgba(255,255,255,.3)}
+#df{gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:rgba(5,8,15,.94);justify-content:stretch}
+#df button{padding:12px 18px;border-radius:12px;font-weight:600;font-size:14px}
+#df #dreset{flex:0 0 auto;color:#ff8da1;border-color:rgba(255,107,139,.3)}
+#df .ok{flex:1;background:linear-gradient(135deg,#19f0c8,#7c5cff);color:#04101a}
+@media(min-width:900px){
+ #drawer{inset:auto;left:50%;top:50%;right:auto;width:min(880px,92vw);height:min(740px,88vh);border:1px solid rgba(25,240,200,.3);border-radius:22px;transform:translate(-50%,-46%) scale(.98);opacity:0;pointer-events:none;transition:transform .2s,opacity .2s;display:grid;grid-template-columns:220px minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-areas:"h h" "t s" "t b" "f f";overflow:hidden;padding:0}
+ #drawer.on{transform:translate(-50%,-50%);opacity:1;pointer-events:auto;box-shadow:0 0 0 100vmax rgba(2,4,10,.55),0 30px 90px rgba(0,0,0,.6)}
+ #dh{grid-area:h;border-bottom:1px solid rgba(130,160,230,.14)}
+ #dt{grid-area:t;flex-direction:column;overflow-y:auto;border-bottom:0;border-right:1px solid rgba(130,160,230,.14);padding:10px;gap:4px}
+ #dt button{border-radius:10px;text-align:left;border-color:transparent;background:none;padding:10px 12px}
+ #dt button.on{background:rgba(25,240,200,.14);color:#19f0c8;border-color:rgba(25,240,200,.4)}
+ #dsrw{grid-area:s}#db{grid-area:b}#df{grid-area:f;border-top:1px solid rgba(130,160,230,.14)}
+ #df .ok{flex:0 0 200px;margin-left:auto}
+}
+/* watchlists */
+#wls .ivg{gap:6px}
+#wls .xsb>.ivg:first-child{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+#wls .xsb>.ivg:first-child::-webkit-scrollbar{display:none}
+#wls .ivc{flex:0 0 auto;min-width:0}
+#wls .ivc>button.u{padding:9px 14px;border-radius:999px;font:600 13px Inter,system-ui,sans-serif;white-space:nowrap}
+#wls .ivc.on>button.u{color:#04101a;background:linear-gradient(135deg,#19f0c8,#5fd8ff);border-color:transparent}
+#wls .ivc.on>button.u small{opacity:.7}
+#wls .ivr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+#wls .ivr button{padding:10px 8px;border-radius:12px;border:1px solid rgba(130,160,230,.2);background:rgba(255,255,255,.04);color:#dbe5f7;font:600 12.5px Inter,system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#wls .wlh>div{padding:9px 12px}
+#wls .wlrows{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:4px}
+#wls .xr{padding:9px 6px 9px 9px;gap:10px;min-width:0}
+#wls .wlav{width:38px;height:38px;border-radius:50%;flex:none;display:grid;place-items:center;font:700 11px 'JetBrains Mono',monospace;letter-spacing:.02em;color:#04101a;background:linear-gradient(135deg,#19f0c8,#7c5cff)}
+#wls .xr .xm b{font:650 14.5px Inter,system-ui,sans-serif;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#wls .wlb{margin-left:0}
+#wls .xr .xst{min-width:76px}
+#wls [data-wlx]{padding:6px 8px!important;border-radius:10px!important;font-size:15px!important}
+#wls .wlmv button{padding:3px 7px}
+@media(min-width:560px){#wls .ivr{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(min-width:760px){#wls .wlrows{grid-template-columns:repeat(2,minmax(0,1fr))}}
 `;document.head.appendChild(st)}
 
 /* ---------------- drawings, tools, zoom ---------------- */
