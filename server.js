@@ -17,7 +17,7 @@ const corsOf = req => ORIGINS.includes('*') ? '*' : (ORIGINS.includes(String(req
 const T0 = Date.now(), VERSION = '15.0';
 const ROWS = Object.assign({ BTCUSDT: .5, ETHUSDT: .05, SOLUSDT: .01, BNBUSDT: .05, XRPUSDT: .0001, DOGEUSDT: .00001, PAXGUSDT: .1 },
   process.env.ROWS ? JSON.parse(process.env.ROWS) : {});
-const HLS = (process.env.HL_SYMBOLS ?? 'xyz:GOLD,xyz:XYZ100,xyz:SILVER,xyz:EUR,xyz:JPY').split(',').map(s => s.trim()).filter(Boolean);   // Hyperliquid HIP-3 markets (gold, Nasdaq, silver...)
+const HLS = [...new Set([...(process.env.HL_SYMBOLS ?? 'xyz:GOLD,xyz:XYZ100,xyz:SILVER,xyz:EUR,xyz:JPY').split(',').map(s => s.trim()).filter(Boolean), 'xyz:SP500'])];   /* SP500 is always recorded, even if HL_SYMBOLS on Fly omits it */   // Hyperliquid HIP-3 markets (gold, Nasdaq, silver...)
 Object.assign(ROWS, { 'xyz:GOLD': .1, 'xyz:XYZ100': 1, 'xyz:SILVER': .01, 'xyz:SP500': .25, 'xyz:CL': .01, 'xyz:PLATINUM': .1, 'xyz:EUR': .00005, 'xyz:GBP': .00005, 'xyz:JPY': .005, 'xyz:KRW': .1, 'xyz:DXY': .005, 'xyz:AUD': .00005, 'xyz:CHF': .00005, 'xyz:CAD': .00005 }, process.env.ROWS ? JSON.parse(process.env.ROWS) : {});
 const ALL = SYMBOLS.concat(HLS);
 const symOf = q => ALL.find(s => s.toLowerCase() === String(q || '').toLowerCase());
