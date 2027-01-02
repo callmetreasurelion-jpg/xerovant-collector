@@ -240,6 +240,8 @@ const sent = new Map();                // chat -> [timestamps] (rate limit)
 try { db.exec('ALTER TABLE alerts ADD COLUMN x TEXT'); } catch (e) { /* column exists */ }
 const qAlDel = db.prepare('DELETE FROM alerts WHERE chat=?'), qAlPut = db.prepare('INSERT OR REPLACE INTO alerts(id,chat,sym,type,val,dir,side,once,name,created,x) VALUES(?,?,?,?,?,?,?,?,?,?,?)'), qAlOff = db.prepare('DELETE FROM alerts WHERE chat=? AND id=?');
 function alLoad() { const keep = new Map(); for (const [sy, l] of AL) for (const a of l) keep.set(a.chat + '|' + a.id + '|' + sy, a); AL.clear(); for (const r of db.prepare('SELECT * FROM alerts').all()) { if (!AL.has(r.sym)) AL.set(r.sym, []); let x = {}; try { x = JSON.parse(r.x || '{}'); } catch {} const o = keep.get(r.chat + '|' + r.id + '|' + r.sym); AL.get(r.sym).push({ ...r, ...x, px: o ? o.px : null, last: o ? o.last : 0, bt: o ? o.bt : undefined, day: o ? o.day : undefined, setDay: o ? o.setDay : undefined, upDay: o ? o.upDay : undefined, dnDay: o ? o.dnDay : undefined, seen: o ? o.seen : undefined, base: o ? o.base : undefined, p0: o ? o.p0 : undefined, sbk: o ? o.sbk : undefined, _d: undefined }); } }
+const tgInfo = { lastOk: 0, lastErr: '', errAt: 0 };
+const tgFail = m => { tgInfo.lastErr = String(m).slice(0, 160); tgInfo.errAt = Date.now(); };
 async function tgSend(chat, text) {
   if (!TG || /^\d{15}$/.test(chat)) return false;   // 15-digit codes are phone-notification devices, not Telegram chats
   const now = Date.now(), l = (sent.get(chat) || []).filter(t => now - t < 3600000);
@@ -247,10 +249,10 @@ async function tgSend(chat, text) {
   for (let k = 0; k < 4; k++) {
     try {
       const r = await fetch(`https://api.telegram.org/bot${TG}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }), signal: AbortSignal.timeout(10000) });
-      if (r.ok) return true;
+      if (r.ok) { tgInfo.lastOk = Date.now(); return true; }
       if (r.status === 429) { let w = 3; try { w = ((await r.json()).parameters || {}).retry_after || 3; } catch {} await new Promise(z => setTimeout(z, Math.min(w, 15) * 1000)); continue; }
-      if (r.status >= 400 && r.status < 500) { log('tg', 'send refused ' + r.status); return false; }
-    } catch (e) { log('tg', e.message); }
+      if (r.status >= 400 && r.status < 500) { let d = ''; try { d = (await r.json()).description || ''; } catch {} tgFail(r.status + ' ' + d); log('tg', 'send refused ' + r.status + ' ' + d); return false; }
+    } catch (e) { tgFail(e.message); log('tg', e.message); }
     await new Promise(z => setTimeout(z, 1500 * (k + 1)));
   }
   return false;
@@ -614,7 +616,7 @@ async function tgLoop(gen) {
     try {
       const r = await fetch(`https://api.telegram.org/bot${TG}/getUpdates?timeout=20&offset=${off}&allowed_updates=%5B%22message%22%5D`, { signal: AbortSignal.timeout(35000) });
       const j = await r.json(); tgBeat = Date.now();
-      if (!j.ok) { bad++; log('tg getUpdates', r.status, j.description || ''); if (r.status === 409) { try { await fetch(`https://api.telegram.org/bot${TG}/deleteWebhook`, { signal: AbortSignal.timeout(10000) }); } catch {} } await sleep(Math.min(30000, 1000 * bad)); continue; }
+      if (!j.ok) { bad++; tgFail('getUpdates ' + r.status + ' ' + (j.description || '')); log('tg getUpdates', r.status, j.description || ''); if (r.status === 409) { try { await fetch(`https://api.telegram.org/bot${TG}/deleteWebhook`, { signal: AbortSignal.timeout(10000) }); } catch {} } await sleep(Math.min(30000, 1000 * bad)); continue; }
       bad = 0;
       for (const u of j.result || []) { off = u.update_id + 1; try { tgHandle(u); } catch (e) { log('tg handle', e.message); } }
     } catch (e) { tgBeat = Date.now(); bad++; if (bad < 4 || bad % 20 === 0) log('tg poll', e.message); await sleep(Math.min(15000, 500 * bad)); }
@@ -710,7 +712,7 @@ const handler = (req, res) => {
   if (REQ_AUTH && PROTECTED.test(u.pathname) && !gate.userOf(req)) return gate.down(req) ? send(req, res, 503, { error: 'Sign-in check is slow right now. Retrying...', retry: true }) : send(req, res, 401, { error: 'Sign in to use this feature', auth: true });   // before the response cache
   if (REQ_AUTH && gate.plansOn && /^\/api\/(fp|bigs|depth)$/.test(u.pathname) && !gate.isPro(gate.userOf(req))) return send(req, res, 402, { error: 'Pro plan required', pro: true });
   if (req.method === 'GET' && (u.pathname === '/api/fp' || u.pathname === '/api/bigs')) { const c = rc.get(req.url); if (c && c.exp > Date.now() && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { res.writeHead(200, c.h); return res.end(c.z); } }
-  if (u.pathname === '/api/tg') return send(req, res, 200, { enabled: !!TG, bot: tgUser, push: true });
+  if (u.pathname === '/api/tg') { let na = 0; for (const l of AL.values()) na += l.length; return send(req, res, 200, { enabled: !!TG, bot: tgUser, push: true, lastOk: tgInfo.lastOk, lastErr: tgInfo.lastErr, errAt: tgInfo.errAt, alerts: na, devices: qPsN.get().c, now: Date.now() }); }
   if (u.pathname === '/api/push/key') return send(req, res, 200, { key: VAPID.pub });
   if (req.method === 'GET' && u.pathname === '/api/push/msg') { const id = String(u.searchParams.get('id') || ''); if (!/^[0-9a-f]{32}$/.test(id)) return send(req, res, 400, { error: 'bad id' }); const l = pmsg.get(id) || []; pmsg.delete(id); return send(req, res, 200, { msgs: l.map(m => ({ t: m.t, b: m.b })) }); }
   if (req.method === 'POST' && u.pathname === '/api/push/sub') return readBody(req, b => {
@@ -721,7 +723,7 @@ const handler = (req, res) => {
   });
   if (req.method === 'POST' && u.pathname === '/api/push/off') return readBody(req, b => { const ep = String(b && b.endpoint || ''); if (PUSH_OK.test(ep)) { qPsDel.run(ep); pmsg.delete(sid(ep)); } send(req, res, 200, { ok: true }); });
   if (req.method === 'POST' && u.pathname === '/api/push/test') return readBody(req, async b => { if (!b || !/^-?\d{4,20}$/.test(String(b.chat || ''))) return send(req, res, 400, { error: 'bad chat' }); const n = qPsBy.all(String(b.chat)).length; await pushNotify(String(b.chat), '✅ XEROVANT notifications work', 'Alerts will ring like this, even when the app is closed.'); send(req, res, 200, { ok: n > 0, devices: n }); });
-  if (req.method === 'POST' && u.pathname === '/api/tg/test') return readBody(req, async b => { if (!b || !/^-?\d{4,20}$/.test(String(b.chat || ''))) return send(req, res, 400, { error: 'bad chat code' }); const ok = await tgSend(String(b.chat), '✅ XEROVANT is connected. Your alerts will arrive here.'); send(req, res, 200, { ok }); });
+  if (req.method === 'POST' && u.pathname === '/api/tg/test') return readBody(req, async b => { if (!b || !/^-?\d{4,20}$/.test(String(b.chat || ''))) return send(req, res, 400, { error: 'bad chat code' }); tgInfo.lastErr = ''; const ok = await tgSend(String(b.chat), '✅ XEROVANT is connected. Your alerts will arrive here.'); send(req, res, 200, { ok, error: ok ? '' : (!TG ? 'The server has no Telegram bot token (TG_TOKEN)' : tgInfo.lastErr || 'unknown') }); });
   if (req.method === 'POST' && u.pathname === '/api/tg/say') return readBody(req, async b => { if (!b || !/^-?\d{4,20}$/.test(String(b.chat || '')) || typeof b.text !== 'string') return send(req, res, 400, { error: 'bad request' }); const k = 'say' + b.chat, now = Date.now(); const q = (global.__say = global.__say || new Map()); const l = (q.get(k) || []).filter(t => now - t < 60000); if (l.length >= 20) return send(req, res, 429, { error: 'slow down' }); l.push(now); q.set(k, l); const ok = await tgSend(String(b.chat), b.text.slice(0, 600) + '\n\u{1F551} XEROVANT strategy alert'); send(req, res, 200, { ok }); });
   if (req.method === 'POST' && u.pathname === '/api/alerts') return readBody(req, b => {
     if (!b || !/^-?\d{4,20}$/.test(String(b.chat || '')) || !Array.isArray(b.alerts)) return send(req, res, 400, { error: 'bad request' });

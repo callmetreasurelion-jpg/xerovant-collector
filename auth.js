@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS sessions(h TEXT PRIMARY KEY, uid INTEGER, exp INTEGER
 CREATE TABLE IF NOT EXISTS udata(uid INTEGER PRIMARY KEY, d TEXT, rev INTEGER, upd INTEGER);
 CREATE TABLE IF NOT EXISTS codes(email TEXT, kind TEXT, h TEXT, exp INTEGER, tries INTEGER, PRIMARY KEY(email,kind)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
-  for (const c of ['plan TEXT', 'plan_until INTEGER', 'uname TEXT', 'portal TEXT', 'pay_note TEXT', 'uname_n INTEGER DEFAULT 0']) { try { db.exec('ALTER TABLE users ADD COLUMN ' + c); } catch {} }
+  for (const c of ['plan TEXT', 'plan_until INTEGER', 'uname TEXT', 'portal TEXT', 'pay_note TEXT', 'uname_n INTEGER DEFAULT 0', 'uname_at INTEGER']) { try { db.exec('ALTER TABLE users ADD COLUMN ' + c); } catch {} }
   try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_uname ON users(uname COLLATE NOCASE)'); } catch {}
   const RESERVED = new Set(['admin', 'administrator', 'root', 'support', 'xerovant', 'staff', 'moderator', 'system', 'help', 'owner', 'official', 'null', 'undefined']);
   const unameErr = n => !/^[A-Za-z0-9_]{3,20}$/.test(n) ? 'Username must be 3 to 20 letters, numbers or underscores.' : RESERVED.has(n.toLowerCase()) ? 'That username is not available.' : null;
@@ -61,7 +61,8 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
     return u;
   }
   function newSession(uid) { const t = crypto.randomBytes(32).toString('base64url'), now = Date.now(); q.sNew.run(sha(t), uid, now + SESS_MS, now); return t; }
-  const pub = u => ({ id: u.id, email: u.email, name: u.name || '', google: !!u.gsub, password: !!u.pw, plan: planOf(u), until: u.plan_until || 0, username: u.uname || '', unameLeft: (u.uname_n || 0) >= 1 ? 0 : 1, portal: u.portal || '', renew: u.pay_note || '', admin: ADMINS.has(u.email) });
+  const UN_GAP = 60 * 864e5;   // a username can be changed once every 60 days
+  const pub = u => ({ id: u.id, email: u.email, name: u.name || '', google: !!u.gsub, password: !!u.pw, plan: planOf(u), until: u.plan_until || 0, username: u.uname || '', unameLeft: !u.uname || !u.uname_at || Date.now() - u.uname_at >= UN_GAP ? 1 : 0, unameNext: u.uname && u.uname_at ? u.uname_at + UN_GAP : 0, portal: u.portal || '', renew: u.pay_note || '', admin: ADMINS.has(u.email) });
   const hits = new Map();   // rate limits: key -> {n,t}
   function hit(key, max, ms) { const now = Date.now(); let r = hits.get(key); if (!r || now - r.t > ms) { r = { n: 0, t: now }; hits.set(key, r); } if (hits.size > 8000) for (const [k, v] of hits) if (now - v.t > 3600e3) hits.delete(k); return ++r.n > max; }
   const clear = key => hits.delete(key);
@@ -247,10 +248,10 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
       const us = userOf(req); if (!us) { (req._down ? json(503, { error: 'Sign-in check is slow right now. Retrying...', retry: true }) : json(401, { error: 'Not signed in' })); return true; }
       if (!originOk(req)) { json(403, { error: 'Not allowed from this site' }); return true; }
       body(req, 1024, (b, err) => {
-        if (!b) return json(err || 400, { error: 'Bad request' }); if (us.uname && (us.uname_n || 0) >= 1) return json(409, { error: 'You already changed your username once. Contact support if you really need another change.' });
+        if (!b) return json(err || 400, { error: 'Bad request' }); if (us.uname && us.uname_at && Date.now() - us.uname_at < UN_GAP) return json(409, { error: 'You can change your username again in ' + Math.ceil((us.uname_at + UN_GAP - Date.now()) / 864e5) + ' days (once every 60 days).' });
         if (hit('un' + us.id, 15, 3600e3)) return json(429, { error: 'Too many tries. Try later.' });
         const un = String(b.username || '').trim(), ue = unameErr(un); if (ue) return json(400, { error: ue });
-        try { const first = !us.uname; if (!first && un === us.uname) return json(400, { error: 'That is already your username.' }); const r = db.prepare('UPDATE users SET uname=?, uname_n=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM users WHERE uname=? COLLATE NOCASE AND id<>?)').run(un, first ? 0 : 1, us.id, un, us.id);
+        try { const first = !us.uname; if (!first && un === us.uname) return json(400, { error: 'That is already your username.' }); const r = db.prepare('UPDATE users SET uname=?, uname_n=?, uname_at=' + Date.now() + ' WHERE id=? AND NOT EXISTS (SELECT 1 FROM users WHERE uname=? COLLATE NOCASE AND id<>?)').run(un, first ? 0 : 1, us.id, un, us.id);
           if (!r.changes) return json(409, { error: 'That username is taken.' }); sbCache.clear(); json(200, { ok: true, user: pub(q.uById.get(us.id)) }); } catch (e) { json(409, { error: 'That username is taken.' }); }
       }); return true;
     }

@@ -1052,7 +1052,7 @@ const AL={l:[],h:[],m:[]};
 function alLoad(){try{const j=JSON.parse(localStorage.getItem(ALK)||'{}');AL.l=j.l||[];AL.h=j.h||[];AL.m=j.m||[]}catch(e){}}
 function alSave(){try{localStorage.setItem(ALK,JSON.stringify({l:AL.l,h:AL.h.slice(0,80),m:AL.m}))}catch(e){}try{pushSyncSoon()}catch(e){}}
 /* ---- push (Telegram via the collector): price + whale alerts keep working with the app closed ---- */
-const PCK='xv_tgchat';let pushT=0,pushInfo=null,pushMsg='';
+const PCK='xv_tgchat';let pushT=0,pushInfo=null,pushMsg='',pushOk=null;
 const pushBase=()=>(((typeof window!=='undefined'&&window.XV_SERVER)||SRV_DEFAULT)+'').trim().replace(/\/+$/,'');
 const pushChat=()=>{try{return localStorage.getItem(PCK)||''}catch(e){return''}};
 const pushOn=()=>{try{return localStorage.getItem('xv_pushon')==='1'&&'Notification'in window&&Notification.permission==='granted'}catch(e){return false}};
@@ -1086,7 +1086,8 @@ function pushSyncSoon(){clearTimeout(pushT);pushT=setTimeout(pushSync,1200)}
 async function pushSync(){
  const chat=pushKey();if(!chat)return;
  try{const r=await fetch(pushBase()+'/api/alerts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat,tz:TZH(),alerts:AL.l.filter(a=>a.active&&((isBQ(a.sym)||isDV(a.sym))?['px','time'].includes(a.type):(['px','whale','time','close','delta'].includes(a.type)||(a.type==='lvl'&&['pdh','pdl','pdc','dop'].includes(a.lv))))).map(a=>({id:a.id,sym:a.sym,type:a.type,val:a.val,dir:a.dir,side:a.side,once:a.once,active:true,name:a.name||'',hhmm:a.hhmm,label:a.label,tf:a.tf||cfg.tf,lv:a.lv})).concat(AL.l.filter(a=>a.active&&a.type==='st'&&salSrv(a.stId,a.ev,a.sym)).map(a=>({id:a.id,sym:a.sym,type:'st',stId:a.stId,ev:a.ev,tf:a.tf||cfg.tf,once:false,active:true,name:a.name||'',cf:stCf(a.stId)})))})});
-  const j=await r.json();pushMsg=j.ok?`Synced ${j.n} alert${j.n===1?'':'s'} to the server${(()=>{const tot=AL.l.filter(q=>q.active).length-j.n;return tot>0?` · ${tot} stay in-app only (Deriv/Biquote non-price alerts, signals, S/R, POC/VAH/VAL/VWAP levels): these only ring while the app is open`:''})()}`:'Sync failed';}catch(e){pushMsg='Could not reach the collector'}
+  if(r.status===401){pushMsg='Not signed in, so the server cannot take your alerts. Sign in again (open Account, then sign in) and they will sync.';pushOk=false}else if(!r.ok){pushMsg='The server refused the sync (HTTP '+r.status+')';pushOk=false}else{pushOk=true}
+  const j=r.ok?await r.json():{};if(r.ok)pushMsg=j.ok?`Synced ${j.n} alert${j.n===1?'':'s'} to the server${(()=>{const tot=AL.l.filter(q=>q.active).length-j.n;return tot>0?` · ${tot} stay in-app only (Deriv/Biquote non-price alerts, signals, S/R, POC/VAH/VAL/VWAP levels): these only ring while the app is open`:''})()}`:'Sync failed';}catch(e){pushMsg='Could not reach the collector'}
  if($('#al')&&$('#al').classList.contains('on')&&alTab==='push')alRender();
 }
 async function pushInit(){try{pushInfo=await (await fetch(pushBase()+'/api/tg')).json()}catch(e){pushInfo={enabled:false,err:1}}if($('#al')&&$('#al').classList.contains('on')&&alTab==='push')alRender()}
@@ -1209,7 +1210,7 @@ function alRender(){
   <div class="alg">${pushOn()?'<button class="alcr" id="pPtest" style="flex:1">Send test notification</button><button class="alc" id="pPoff">Turn off</button>':'<button class="alcr" id="pPon" style="flex:1">Turn on phone notifications</button>'}</div></div>
   <label>Telegram chat code (optional)<input id="pcode" inputmode="numeric" placeholder="e.g. 123456789" value="${ch}"></label>
   <div class="alg"><button class="alcr" id="pSave" style="flex:1">Save &amp; sync</button><button class="alc" id="pTest">Send test</button></div>
-  <div class="alnote">${pushMsg||'Push covers price and whale alerts. They are checked on the server 24/7 on every trade, even with your phone locked or the app closed. Level, S/R, signal and time alerts still need the app open.'}</div>`;
+  <div class="alnote">${pushMsg||'Push covers price and whale alerts. They are checked on the server 24/7 on every trade, even with your phone locked or the app closed. Level, S/R, signal and time alerts still need the app open.'}${pushDiag()}</div>`;
  }else if(alTab==='sig'){
   h+=sgRender();
  }else if(alTab==='mon'){
@@ -1239,7 +1240,7 @@ document.addEventListener('click',e=>{
  if(b.id==='pPoff'){pushOff().then(()=>alRender());return}
  if(b.id==='pPtest'){fetch(pushBase()+'/api/push/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat:pushKey()})}).then(r=>r.json()).then(j=>{pushMsg=j.ok?'Test sent. A notification should ring in a few seconds.':'No device registered for this phone yet. Turn it off and on again.';alRender()}).catch(()=>{pushMsg='Could not reach the collector';alRender()});return}
  if(b.id==='pSave'){const v=($('#pcode').value||'').trim();if(!/^-?\d{4,20}$/.test(v)){toast('Paste the numeric code the bot sent you');return}try{localStorage.setItem(PCK,v)}catch(e){}if(pushOn())pushReg(true);pushSync();toast('Saving…');return}
- if(b.id==='pTest'){const v=($('#pcode').value||'').trim();fetch(pushBase()+'/api/tg/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat:v})}).then(r=>r.json()).then(j=>{pushMsg=j.ok?'Test sent. Check Telegram.':'Test failed. Is the code right and has the bot been started?';alRender()}).catch(()=>{pushMsg='Could not reach the collector';alRender()});return}
+ if(b.id==='pTest'){const v=($('#pcode').value||'').trim();fetch(pushBase()+'/api/tg/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat:v})}).then(r=>r.json()).then(j=>{pushMsg=j.ok?'Test sent. Check Telegram.':'Test failed: '+(j.error||'is the code right and has the bot been started?');alRender()}).catch(()=>{pushMsg='Could not reach the collector';alRender()});return}
  if(b.id==='alClr'){alLoad();AL.h=[];alSave();alRender();return}
  const d=alDraft;
  if(b.dataset.ty){alDraft=alNew(b.dataset.ty,{val:b.dataset.ty==='px'&&S.price?+(+S.price).toPrecision(8):0});alRender();return}
@@ -1265,6 +1266,16 @@ function drawAlertLines(c,G,y){
   c.strokeStyle='rgba(255,179,71,.75)';c.lineWidth=1;c.setLineDash([6,4]);c.beginPath();c.moveTo(0,Math.round(v)+.5);c.lineTo(G.pX1,Math.round(v)+.5);c.stroke();c.setLineDash([]);
   c.fillStyle='rgba(255,179,71,.95)';c.font='700 10px '+MONO;c.textAlign='left';c.textBaseline='bottom';c.fillText('🔔 '+fpx(a.val),G.pX1-86,v-3);n++}
 }
+/* keep the server copy of your alerts fresh: on start, every 5 minutes, and when the app comes back to the front */
+setTimeout(()=>{try{pushSync()}catch(e){}},4000);setInterval(()=>{try{if(pushKey())pushSync()}catch(e){}},300000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){try{if(pushKey())pushSync();pushInit()}catch(e){}}});
+
+function pushDiag(){const p=pushInfo;if(!p)return'';if(p.err)return'<br><b style="color:#ff6fa5">Cannot reach the collector.</b> Alerts only ring while this app is open.';
+ const o=[];if(!p.enabled)o.push('<b style="color:#ff6fa5">The server has no Telegram bot token, so Telegram alerts cannot be sent.</b> Set TG_TOKEN in the Fly secrets.');
+ if(p.lastErr&&p.errAt&&Date.now()-p.errAt<864e5)o.push('<b style="color:#ffb347">Last Telegram error:</b> '+String(p.lastErr).replace(/[<>&]/g,''));
+ if(pushOk===false)o.push('<b style="color:#ff6fa5">Your alerts are not reaching the server.</b>');
+ o.push('Server holds '+(p.alerts||0)+' alert'+((p.alerts||0)===1?'':'s')+' · '+(p.devices||0)+' phone'+((p.devices||0)===1?'':'s')+(p.bot?' · bot @'+p.bot:''));
+ return'<br><small style="color:#8e9ab2">'+o.join('<br>')+'</small>'}
 /* ---------------- XEROVANT EDGE LAB: footprint signals + live backtest ---------------- */
 const SGT={stk:{n:'Stack',f:'Stacked imbalance',d:'3+ diagonal imbalances in a row, same side. Aggressors are lifting/hitting level after level.'},
  abs:{n:'Absorb',f:'Absorption',d:'Heavy one-sided volume at the bar extreme, yet price closed away from it. The aggressor got absorbed.'},
@@ -3229,20 +3240,36 @@ function drawSb(c,G,m,xOf,y,bw,B,R,i0,i1){if(!R)return;if(R.bad){stPanel(c,G,'SE
 function orbStart(d){const m=cfg.orbS||'ny';if(m==='ny')return d+(usDst(d)?13.5:14.5)*36e5;if(m==='ldn')return d+(euDst(d)?7:8)*36e5;return d}
 const orbSig=(i,dir,e,d,slm,rr,a)=>{const sl=slm==='mid'?(d.hi+d.lo)/2:(dir>0?d.lo:d.hi),s=dir>0?Math.min(sl,e-.3*a):Math.max(sl,e+.3*a);return mkSig(i,dir,e,s,rr,'ORB')};
 function calcOrb(B){const n=B.length,tf=TF[cfg.tf]||6e4,om=+cfg.orbM||15;if(tf>om*6e4)return{bad:'ORB needs a chart of '+om+'m or lower'};const at=stAtr(B,14),rr=+cfg.orbRR||2,mode=cfg.orbE||'close',slm=cfg.orbSl||'opp',win=(+cfg.orbW||4)*36e5,minF=+cfg.orbMin||.05,maxF=+cfg.orbMax||.6,list=[],days=[],dayRng={};
+ /* Break Guard: tells a real breakout from a sweep (wick through the level, close back inside) and a fake (weak candle, no volume, or no follow-through) */
+ const GD=!!cfg.orbG,gs=Math.max(1,Math.min(3,+cfg.orbGs||2)),gHold=cfg.orbGh!==false;
+ const gq=(i,dir)=>{const b=B[i],rg=Math.max(b.h-b.l,1e-9),cp=dir>0?(b.c-b.l)/rg:(b.h-b.c)/rg,a=at[i]||0;
+  if(cp<[.5,.6,.7][gs-1])return'sweep';
+  if(a&&rg<[.5,.8,1.1][gs-1]*a)return'fake';
+  if(gs>=2){let sv=0,k=0;for(let j=Math.max(0,i-20);j<i;j++)if(B[j].v>0){sv+=B[j].v;k++}if(k>=10&&b.v>0&&b.v<[0,.9,1.2][gs-1]*sv/k)return'fake'}
+  return null};
+ const gtag=(cu,i,k,d)=>{(cu.tags=cu.tags||[]).push({i,k,d})};
  for(const b of B){const d=Math.floor(b.t/864e5),r=dayRng[d]||(dayRng[d]={h:b.h,l:b.l});if(b.h>r.h)r.h=b.h;if(b.l<r.l)r.l=b.l}
  const dk=Object.keys(dayRng).map(Number).sort((a,b)=>a-b),dA=d=>{const p=dk.filter(k=>k<d).slice(-10);return p.length<3?0:p.reduce((a,k)=>a+dayRng[k].h-dayRng[k].l,0)/p.length};let cur=null;
  for(let i=0;i<n;i++){const t=B[i].t,d=Math.floor(t/864e5),st=orbStart(d*864e5),end=st+om*6e4;if(!cur||cur.d!==d){cur={d,st,end,wend:end+win,hi:-1e18,lo:1e18,rb:0,sig:0,brk:0,da:dA(d)};days.push(cur)}
   if(t>=st&&t<end){cur.hi=Math.max(cur.hi,B[i].h);cur.lo=Math.min(cur.lo,B[i].l);cur.rb++}
   else if(t>=end&&t<cur.wend&&cur.rb>0&&!cur.sig){const ht=cur.hi-cur.lo;if(cur.da&&(ht<minF*cur.da||ht>maxF*cur.da)){cur.skip=1;continue}const b=B[i],buf=.05*ht,a=at[i];
-   if(mode==='close'){const up=b.c>cur.hi+buf,dn=b.c<cur.lo-buf;if(up||dn){cur.sig=1;list.push(orbSig(i,up?1:-1,b.c,cur,slm,rr,a))}}
-   else if(!cur.brk){if(b.c>cur.hi+buf){cur.brk=1;cur.bi=i}else if(b.c<cur.lo-buf){cur.brk=-1;cur.bi=i}}
-   else if(i-cur.bi<=8){if(cur.brk>0&&b.l<=cur.hi+.1*ht&&b.c>cur.hi&&b.c>b.o){cur.sig=1;list.push(orbSig(i,1,b.c,cur,slm,rr,a))}else if(cur.brk<0&&b.h>=cur.lo-.1*ht&&b.c<cur.lo&&b.c<b.o){cur.sig=1;list.push(orbSig(i,-1,b.c,cur,slm,rr,a))}}}}
+   if(GD){
+    if(cur.ph){const p=cur.ph;cur.ph=null;if(p.d>0?b.c>cur.hi:b.c<cur.lo){cur.sig=1;gtag(cur,i,'real',p.d);list.push(orbSig(i,p.d,b.c,cur,slm,rr,a))}else gtag(cur,p.i,'fake',p.d);continue}
+    const pu=b.h>cur.hi+buf&&b.c<=cur.hi,pd=b.l<cur.lo-buf&&b.c>=cur.lo;if(pu||pd){gtag(cur,i,'sweep',pu?1:-1);continue}}
+   if(mode==='close'){const up=b.c>cur.hi+buf,dn=b.c<cur.lo-buf;if(up||dn){const dd=up?1:-1;
+     if(GD){const why=gq(i,dd);if(why){gtag(cur,i,why,dd);continue}if(gHold){cur.ph={i,d:dd};continue}gtag(cur,i,'real',dd)}
+     cur.sig=1;list.push(orbSig(i,dd,b.c,cur,slm,rr,a))}}
+   else if(!cur.brk){const up=b.c>cur.hi+buf,dn=b.c<cur.lo-buf;if(up||dn){const dd=up?1:-1;if(GD){const why=gq(i,dd);if(why){gtag(cur,i,why,dd);continue}}cur.brk=dd;cur.bi=i}}
+   else if(i-cur.bi<=8){if(cur.brk>0&&b.l<=cur.hi+.1*ht&&b.c>cur.hi&&b.c>b.o){cur.sig=1;if(GD)gtag(cur,i,'real',1);list.push(orbSig(i,1,b.c,cur,slm,rr,a))}else if(cur.brk<0&&b.h>=cur.lo-.1*ht&&b.c<cur.lo&&b.c<b.o){cur.sig=1;if(GD)gtag(cur,i,'real',-1);list.push(orbSig(i,-1,b.c,cur,slm,rr,a))}}}}
  return{sigs:stFin(B,list),days:days.slice(-3).filter(d=>d.rb>0)}}
 function drawOrb(c,G,m,xOf,y,bw,B,R,i0,i1){if(!R)return;if(R.bad){stPanel(c,G,'ORB','#ff8a3d',[['',R.bad,'#ffb347']]);return}
  for(const d of R.days){const x0=m.xT(d.st),xe=m.xT(d.end),x1=Math.min(G.pX1,m.xT(d.wend)),ht=d.hi-d.lo;c.fillStyle='rgba(255,138,61,.10)';c.fillRect(x0,y(d.hi),xe-x0,y(d.lo)-y(d.hi));stLine(c,x0,x1,y(d.hi),'#ff8a3d',1.3);stLine(c,x0,x1,y(d.lo),'#ff8a3d',1.3);
   stLine(c,xe,x1,y(d.hi+ht),'rgba(25,240,200,.45)',1,[3,4]);stLine(c,xe,x1,y(d.lo-ht),'rgba(255,61,139,.45)',1,[3,4]);if(x1>0){crtTag(c,Math.max(x0,2)+4,y(d.hi)-9,'ORH '+fpx(d.hi),'#ff8a3d');crtTag(c,Math.max(x0,2)+4,y(d.lo)+9,'ORL '+fpx(d.lo),'#ff8a3d');crtTag(c,x1-4,y(d.hi+ht)-8,'+1× range','#19f0c8','r');crtTag(c,x1-4,y(d.lo-ht)+8,'−1× range','#ff6fa5','r')}}
+ if(cfg.orbG&&cfg.orbGt!==false){const TC={real:'#19f0c8',sweep:'#ffb347',fake:'#ff5d9b'};c.save();c.font='800 9px '+MONO;c.textAlign='center';c.textBaseline='middle';
+  for(const d of R.days)for(const tg of d.tags||[]){if(tg.i<i0-1||tg.i>i1+1||!B[tg.i])continue;const x=xOf(tg.i)+bw/2,up=tg.d>0,yy=up?y(B[tg.i].h)-13:y(B[tg.i].l)+13,tx=tg.k.toUpperCase(),w=c.measureText(tx).width+10,col=TC[tg.k];
+   c.fillStyle='rgba(8,12,24,.92)';c.beginPath();c.roundRect?c.roundRect(x-w/2,yy-7,w,14,5):c.rect(x-w/2,yy-7,w,14);c.fill();c.strokeStyle=col;c.lineWidth=1;c.stroke();c.fillStyle=col;c.fillText(tx,x,yy+.5)}c.restore()}
  stSigs(c,G,m,xOf,y,bw,B,R.sigs);const st=stStats(R.sigs),d=R.days[R.days.length-1],nm={ny:'New York 9:30',ldn:'London 8:00',day:'Daily 00:00 UTC'}[cfg.orbS||'ny'];
- stPanel(c,G,'OPENING RANGE BREAKOUT','#ff8a3d',[['Session',nm],['Range',(+cfg.orbM||15)+' min · '+(cfg.orbE==='retest'?'retest entry':'close entry')],['Today',!d?'—':d.sig?'TRADE TAKEN':d.skip?'range filtered':Date.now()<d.end?'building range':Date.now()<d.wend?'watching for break':'window closed']],st,'Skip when the range is huge or tiny. Max one trade a day.')}
+ stPanel(c,G,'OPENING RANGE BREAKOUT','#ff8a3d',[['Session',nm],['Range',(+cfg.orbM||15)+' min · '+(cfg.orbE==='retest'?'retest entry':'close entry')],...(cfg.orbG?[['Break Guard',(()=>{const t=(d&&d.tags)||[],bl=t.filter(q=>q.k!=='real').length;return 'ON · '+bl+' blocked · '+t.filter(q=>q.k==='real').length+' real'})(),'#19f0c8']]:[]),['Today',!d?'—':d.sig?'TRADE TAKEN':d.skip?'range filtered':Date.now()<d.end?'building range':Date.now()<d.wend?'watching for break':'window closed']],st,'Skip when the range is huge or tiny. Max one trade a day.')}
 function calcRg(B){const n=B.length,N=+cfg.rgN||40;if(n<N+30)return null;const at=stAtr(B,14),ax=stAdx(B,14),mA=+cfg.rgAdx||23,mode=cfg.rgTp||'opp',tr=cfg.rgEx==='trail',trM=+cfg.rgTr||2,list=[];let last=-99,cur=null;const fin=(s,a)=>{if(tr){s.trail=trM*a;s.trAfter=1;s.noTp=true}return s};
  for(let i=N+14;i<n;i++){let hi=-1e18,lo=1e18;for(let j=i-N;j<i;j++){if(B[j].h>hi)hi=B[j].h;if(B[j].l<lo)lo=B[j].l}const ht=hi-lo,a=at[i],valid=ht>=1.5*a&&ht<=6*a&&ax[i]<mA;let tT=0,tB=0;if(valid)for(let j=i-N;j<i;j++){if(B[j].h>=hi-.15*ht)tT++;if(B[j].l<=lo+.15*ht)tB++}
   const ok=valid&&tT>=2&&tB>=2&&B[i-1].c<hi+.3*a&&B[i-1].c>lo-.3*a;if(i===n-1)cur={ok,hi,lo,ht,i0:i-N,adx:ax[i],broken:!ok&&(B[i].c>hi+.3*a||B[i].c<lo-.3*a)};if(!ok||i-last<4)continue;const b=B[i],rng=b.h-b.l||1e-9;
@@ -3365,7 +3392,7 @@ function drawStrategies(c,G,xOf,y,i0,i1,bw){STSLOT=0;if(!cfg.stFm)S.fmPad=0;cons
  C('stPb','Show pullback / retracement');N('pbImp','Minimum impulse (× ATR)',1,.5);N('pbRR','Minimum reward : risk',1,.1);Sel('pbTp','Take profit',[['ext','127% extension'],['hi','Retest the swing'],['rr','2R']]);
  C('stBr','Show break and retest');N('brLen','Pivot strength (bars)',2);N('brT','Minimum touches on the level',1);N('brW','Bars allowed to retest',3);N('brRR','Target (× risk)',1,.5);
  C('stSb','Show session breakout');N('sbA','Range starts (UTC hour)',0);N('sbB','Range ends (UTC hour)',1);N('sbC','Breakout window ends (UTC hour)',2);N('sbMin','Minimum range (× ATR)',.5,.5);Sel('sbSl','Stop loss',[['mid','Middle of the range'],['opp','Opposite side']]);N('sbRR','Minimum reward : risk',1,.5);
- C('stOrb','Show opening range breakout (ORB)');Sel('orbS','Session',[['ny','New York 9:30 (auto DST)'],['ldn','London 8:00 (auto DST)'],['day','Daily open 00:00 UTC']]);Sel('orbM','Range length',[['5','5 minutes'],['15','15 minutes'],['30','30 minutes'],['60','60 minutes']]);Sel('orbE','Entry',[['close','Close beyond the range'],['retest','Breakout, then retest']]);Sel('orbSl','Stop loss',[['opp','Opposite side of the range'],['mid','Middle of the range']]);N('orbRR','Target (× risk)',1,.5);N('orbW','Hours to look for a break',1);N('orbMin','Skip if range < (× daily range)',0,.01);N('orbMax','Skip if range > (× daily range)',.1,.05);
+ C('stOrb','Show opening range breakout (ORB)');Sel('orbS','Session',[['ny','New York 9:30 (auto DST)'],['ldn','London 8:00 (auto DST)'],['day','Daily open 00:00 UTC']]);Sel('orbM','Range length',[['5','5 minutes'],['15','15 minutes'],['30','30 minutes'],['60','60 minutes']]);Sel('orbE','Entry',[['close','Close beyond the range'],['retest','Breakout, then retest']]);Sel('orbSl','Stop loss',[['opp','Opposite side of the range'],['mid','Middle of the range']]);N('orbRR','Target (× risk)',1,.5);N('orbW','Hours to look for a break',1);N('orbMin','Skip if range < (× daily range)',0,.01);N('orbMax','Skip if range > (× daily range)',.1,.05);C('orbG','Break Guard: block fake breakouts and sweeps');Sel('orbGs','Guard strength',[['1','Loose'],['2','Normal'],['3','Strict']]);C('orbGh','Guard: wait for the next candle to hold');C('orbGt','Guard: show SWEEP / FAKE / REAL tags');
  C('stRg','Show range trading');N('rgN','Range lookback (bars)',15);N('rgAdx','Maximum ADX for a range',5);Sel('rgEx','Exit',[['fixed','Fixed take profit'],['trail','Trailing stop (no fixed target)']]);Sel('rgTp','Fixed take profit at',[['opp','Other side of the range'],['mid','Middle of the range']]);N('rgTr','Trailing stop (× ATR, starts after +1R)',.5,.5);
  C('stCar','Show carry trade');FD.carR={t:'txt',k:'carR',l:'Interest rates % (CODE:rate, comma separated)'};N('carRR','Target (× risk)',1,.5);
  C('stMm','Show MMXM (market maker model)');N('mmLen','Swing strength (bars)',2);N('mmMin','Minimum engineering move (× ATR)',2,.5);N('mmWin','Look back (bars)',40,10);Sel('mmEnt','Entry',[['ret','Retest of the displacement (50%)'],['mss','At the market structure shift']]);Sel('mmTp','Target',[['oc','Near edge of the consolidation'],['oc2','Far edge of the consolidation'],['half','Half of the whole move']]);
@@ -3376,13 +3403,13 @@ function drawStrategies(c,G,xOf,y,i0,i1,bw){STSLOT=0;if(!cfg.stFm)S.fmPad=0;cons
  T('stPb','Pullback',['#General','stPb','stN','#Setup','pbImp','pbRR','pbTp']);
  T('stBr','Break & retest',['#General','stBr','stN','#Levels','brLen','brT','brW','#Risk','brRR']);
  T('stSb','Session breakout',['#General','stSb','stN','#Sessions (UTC)','sbA','sbB','sbC','#Rules','sbMin','sbSl','sbRR']);
- T('stOrb','ORB',['#General','stOrb','stN','#Opening range','orbS','orbM','orbW','#Entry and risk','orbE','orbSl','orbRR','#Filters','orbMin','orbMax']);
+ T('stOrb','ORB',['#General','stOrb','stN','#Opening range','orbS','orbM','orbW','#Entry and risk','orbE','orbSl','orbRR','#Filters','orbMin','orbMax','#Break Guard','orbG','orbGs','orbGh','orbGt']);
  T('stRg','Range trading',['#General','stRg','stN','#Range','rgN','rgAdx','#Exit','rgEx','rgTp','rgTr']);
  T('stCar','Carry',['#General','stCar','stN','#Rates','carR','carRR']);
  T('stMm','MMXM',['#General','stMm','stN','#Detection','mmLen','mmMin','mmWin','#Execution','mmEnt','mmTp']);
  T('stFm','Fractal model',['#General','stFm','fmHtf','fmN','stN','#Execution','fmEnt','fmK','#Display','fmProj','fmTs']);
  Object.assign(TABON,{stTrend:'stTrend',stPb:'stPb',stBr:'stBr',stSb:'stSb',stOrb:'stOrb',stRg:'stRg',stCar:'stCar',stMm:'stMm',stFm:'stFm'});
- const nd={stN:3,trF:20,trM:50,trL:200,trDon:20,trAdx:20,trAt:2.5,trRR:3,pbImp:2.5,pbRR:1.5,pbTp:'ext',brLen:5,brT:2,brW:15,brRR:2,sbA:0,sbB:7,sbC:12,sbMin:2,sbSl:'mid',sbRR:1.5,orbS:'ny',orbM:'15',orbE:'close',orbSl:'opp',orbRR:2,orbW:4,orbMin:.05,orbMax:.6,rgN:40,rgAdx:23,rgTp:'opp',rgEx:'fixed',rgTr:2,carR:CAR_DEF,carRR:3,mmLen:5,mmMin:4,mmWin:150,mmEnt:'ret',mmTp:'oc',fmHtf:'auto',fmN:2,fmEnt:'cisd',fmK:'2',fmProj:true,fmTs:true,stInfo:false};
+ const nd={stN:3,trF:20,trM:50,trL:200,trDon:20,trAdx:20,trAt:2.5,trRR:3,pbImp:2.5,pbRR:1.5,pbTp:'ext',brLen:5,brT:2,brW:15,brRR:2,sbA:0,sbB:7,sbC:12,sbMin:2,sbSl:'mid',sbRR:1.5,orbS:'ny',orbM:'15',orbE:'close',orbSl:'opp',orbRR:2,orbW:4,orbMin:.05,orbMax:.6,orbG:false,orbGs:2,orbGh:true,orbGt:true,rgN:40,rgAdx:23,rgTp:'opp',rgEx:'fixed',rgTr:2,carR:CAR_DEF,carRR:3,mmLen:5,mmMin:4,mmWin:150,mmEnt:'ret',mmTp:'oc',fmHtf:'auto',fmN:2,fmEnt:'cisd',fmK:'2',fmProj:true,fmTs:true,stInfo:false};
  Object.assign(DEF,nd);for(const k in nd)if(cfg[k]===undefined)cfg[k]=nd[k]}
 
 Object.keys(STR).forEach(id=>TABS2[id].splice(2,0,'stInfo'));
@@ -5651,6 +5678,63 @@ function rpDrawLive(c,G,m){const p=PT.pos,o=PT.pend;if(!PT.on||PT.sym!==cfg.sym|
 /* tap the REPLAY header to fold the bar down to one row so it never hides your lines */
 {const r=$('#rp'),h=r&&r.querySelector('.rph');if(h){h.style.cursor='pointer';h.title='Tap to fold / unfold';h.addEventListener('click',()=>r.classList.toggle('min'));
  const st=document.createElement('style');st.textContent=`#rp.min #rpx,#rp.min #rpr{display:none!important}#rp.min .rph:after{content:'▴';color:#8e9ab2;margin-left:6px}#rp:not(.min) .rph:after{content:'▾';color:#8e9ab2;margin-left:6px}#rp{opacity:.97}`;document.head.appendChild(st)}}
+/* ---------------- XEROVANT alerts v2: chart line look, drag to move, banner with close + swipe ---------------- */
+{const st=document.createElement('style');st.textContent=`
+#alBn{left:12px!important;right:12px!important;padding:12px 12px 12px 14px!important;gap:12px!important;border:0!important;border-radius:18px!important;background:linear-gradient(120deg,rgba(12,18,34,.985),rgba(26,18,52,.985))!important;box-shadow:0 18px 50px rgba(0,0,0,.65),0 0 34px rgba(255,179,71,.22),inset 0 1px 0 rgba(255,255,255,.07)!important;transition:transform .22s ease,opacity .22s ease;touch-action:pan-y;overflow:hidden}
+#alBn::before{content:'';position:absolute;inset:0;border-radius:18px;padding:1px;background:linear-gradient(120deg,#ffb347,#ff3d8b 55%,#7c5cff);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
+#alBn::after{content:'';position:absolute;left:0;bottom:0;height:2px;width:100%;background:linear-gradient(90deg,#ffb347,#ff3d8b);transform-origin:left;animation:alBar 9s linear forwards}
+@keyframes alBar{to{transform:scaleX(0)}}
+#alBn i{width:38px!important;height:38px!important;border-radius:12px!important;background:linear-gradient(145deg,rgba(255,179,71,.22),rgba(255,61,139,.14))!important;border:1px solid rgba(255,179,71,.5);box-shadow:0 0 18px -4px rgba(255,179,71,.7)!important;display:grid;place-items:center;flex:none}
+#alBn i svg{width:20px;height:20px}
+#alBn div{flex:1;min-width:0}
+#alBn b{font:800 11px 'JetBrains Mono',monospace!important;letter-spacing:.14em;text-transform:uppercase;color:#ffb347!important;margin-bottom:3px}
+#alBn div span{display:block;font:600 14px Inter,system-ui,sans-serif;color:#f1f5ff!important;line-height:1.3}
+#alBn .alx{flex:none;width:32px;height:32px;border-radius:10px;border:1px solid rgba(160,180,220,.28);background:rgba(255,255,255,.05);color:#cfd8ec;font-size:15px;line-height:1;display:grid;place-items:center;padding:0}
+#alBn .alx:active{background:rgba(255,61,139,.25);border-color:#ff3d8b}`;document.head.appendChild(st)}
+const ALBELL='<svg viewBox="0 0 24 24" fill="none" stroke="#ffb347" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>';
+function alBnHide(b,dx,dy){b.style.transform=`translate(${dx||0}px,${dy||-120}px)`;b.style.opacity='0';clearTimeout(b._t);setTimeout(()=>{b.classList.remove('on');b.style.transform='';b.style.opacity=''},230)}
+alBanner=function(t,m){
+ let b=$('#alBn');if(!b){b=document.createElement('div');b.id='alBn';document.body.appendChild(b)}
+ const nm=String(t||''),esc=s=>String(s).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+ b.innerHTML=`<i>${ALBELL}</i><div><b>${esc(nm)}</b><span>${esc(m)}</span></div><button class="alx" aria-label="Dismiss">✕</button>`;
+ b.style.transform='';b.style.opacity='';b.classList.remove('on');void b.offsetWidth;b.classList.add('on');
+ clearTimeout(b._t);b._t=setTimeout(()=>alBnHide(b,0,-120),9000);
+ b.querySelector('.alx').onclick=e=>{e.stopPropagation();alBnHide(b,0,-120)};
+ let sx=0,sy=0,dx=0,dy=0,dr=false;
+ b.onpointerdown=e=>{if(e.target.closest('.alx'))return;sx=e.clientX;sy=e.clientY;dx=dy=0;dr=true;clearTimeout(b._t);b.style.transition='none';try{b.setPointerCapture(e.pointerId)}catch(_){}};
+ b.onpointermove=e=>{if(!dr)return;dx=e.clientX-sx;dy=Math.min(0,e.clientY-sy);b.style.transform=`translate(${dx}px,${dy}px)`;b.style.opacity=String(Math.max(.25,1-Math.max(Math.abs(dx)/260,Math.abs(dy)/120)))};
+ const end=()=>{if(!dr)return;dr=false;b.style.transition='';if(Math.abs(dx)>70)alBnHide(b,dx>0?500:-500,dy);else if(dy<-40)alBnHide(b,dx,-160);else if(Math.abs(dx)<6&&Math.abs(dy)<6)alBnHide(b,0,-120);else{b.style.transform='';b.style.opacity='';b._t=setTimeout(()=>alBnHide(b,0,-120),6000)}};
+ b.onpointerup=end;b.onpointercancel=end};
+/* ----- alert lines on the chart ----- */
+const alDragSt={a:null,id:null};
+function alRect(c,x,y,w,h,r){c.beginPath();c.roundRect?c.roundRect(x,y,w,h,r):c.rect(x,y,w,h)}
+function alBellIcon(c,x,y,col,s){c.save();c.translate(x,y);c.scale(s/24,s/24);c.translate(-12,-12);c.strokeStyle=col;c.lineWidth=2.2;c.lineCap='round';c.lineJoin='round';c.beginPath();c.moveTo(6,9);c.bezierCurveTo(6,5.7,8.7,3,12,3);c.bezierCurveTo(15.3,3,18,5.7,18,9);c.bezierCurveTo(18,14,20,15.5,20,15.5);c.lineTo(4,15.5);c.bezierCurveTo(4,15.5,6,14,6,9);c.stroke();c.beginPath();c.moveTo(10,19);c.arc(12,19,2,Math.PI,0,true);c.stroke();c.restore()}
+drawAlertLines=function(c,G,y){
+ if(cfg.alHide)return;const px1=G.pX1;c.save();
+ for(const a of AL.l){if(!a.active||a.sym!==cfg.sym||a.type!=='px')continue;const v=y(a.val);if(v<G.pT||v>G.pB)continue;
+  const drag=alDragSt.a&&alDragSt.a.id===a.id,col=drag?'#ffffff':'#ffb347',yy=Math.round(v)+.5,up=a.dir==='up'?1:a.dir==='dn'?-1:(S.price?(a.val>=S.price?1:-1):0);
+  const g=c.createLinearGradient(0,0,px1,0);g.addColorStop(0,'rgba(255,179,71,0)');g.addColorStop(.45,'rgba(255,179,71,.55)');g.addColorStop(1,drag?'rgba(255,255,255,.95)':'rgba(255,179,71,.95)');
+  c.shadowColor='rgba(255,179,71,.55)';c.shadowBlur=drag?14:7;c.strokeStyle=g;c.lineWidth=drag?2:1.4;c.setLineDash([8,5]);c.beginPath();c.moveTo(0,yy);c.lineTo(px1,yy);c.stroke();c.setLineDash([]);c.shadowBlur=0;
+  const txt=fpx(a.val),tag=drag?'RELEASE TO SET':'ALERT';c.font='800 9px '+MONO;const tw=c.measureText(tag).width;c.font='700 11px '+MONO;const pw=c.measureText(txt).width,w=46+tw+pw+(up?16:0)+24,h=22,x=px1-w-8,top=v-h/2;
+  const bg=c.createLinearGradient(x,0,x+w,0);bg.addColorStop(0,'rgba(10,15,30,.96)');bg.addColorStop(1,'rgba(22,16,44,.96)');
+  c.fillStyle=bg;alRect(c,x,top,w,h,8);c.fill();c.strokeStyle=col;c.lineWidth=1;alRect(c,x+.5,top+.5,w-1,h-1,8);c.stroke();
+  c.fillStyle=col;c.fillRect(x+1,top+4,2.5,h-8);alBellIcon(c,x+17,v,col,14);
+  c.textAlign='left';c.textBaseline='middle';c.font='800 9px '+MONO;c.fillStyle='rgba(255,179,71,.85)';c.fillText(tag,x+29,v+.5);
+  c.font='700 11px '+MONO;c.fillStyle='#fff';c.fillText(txt,x+29+tw+14,v+.5);
+  if(up){c.fillStyle=up>0?'#19f0c8':'#ff5d9b';c.beginPath();const ax=x+w-30;if(up>0){c.moveTo(ax,v+3.5);c.lineTo(ax+8,v+3.5);c.lineTo(ax+4,v-3.5)}else{c.moveTo(ax,v-3.5);c.lineTo(ax+8,v-3.5);c.lineTo(ax+4,v+3.5)}c.fill()}
+  c.fillStyle='rgba(255,179,71,.7)';for(let i=0;i<2;i++)for(let j=-1;j<=1;j++){c.beginPath();c.arc(x+w-11+i*4,v+j*4,1.1,0,6.3);c.fill()}}
+ c.restore()};
+const alNear=pt=>{if(S.tool!=='cursor'||!S.G||!S.map||cfg.alHide||pt.x>=S.G.pX1)return null;const tol=matchMedia('(pointer:coarse)').matches?20:9;let best=null,bd=1e9;
+ for(const a of AL.l){if(!a.active||a.sym!==cfg.sym||a.type!=='px')continue;const d=Math.abs(S.map.y(a.val)-pt.y);if(d<=tol&&d<bd){bd=d;best=a}}return best};
+cv.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button!==0)return;const a=alNear(pos(e));if(!a)return;
+ e.stopImmediatePropagation();e.preventDefault();alDragSt.a=a;alDragSt.id=e.pointerId;try{cv.setPointerCapture(e.pointerId)}catch(_){}S.mouse=null;cv.style.cursor='ns-resize';S.dirty=true},{capture:true});
+cv.addEventListener('pointermove',e=>{const p=pos(e);
+ if(alDragSt.a&&e.pointerId===alDragSt.id){e.stopImmediatePropagation();e.preventDefault();const v=S.inv(p.y);if(v>0){const dc=v<10?5:v<1000?2:1;alDragSt.a.val=+v.toFixed(dc)}S.dirty=true;return}
+ if(e.pointerType==='mouse'&&!alDragSt.a)cv.style.cursor=alNear(p)?'ns-resize':''},{capture:true});
+const alEnd=e=>{const a=alDragSt.a;if(!a||e.pointerId!==alDragSt.id)return;e.stopImmediatePropagation();alDragSt.a=null;alDragSt.id=null;cv.style.cursor='';
+ if(a.dir==='up'||a.dir==='dn')a.dir=S.price&&a.val<S.price?'dn':'up';
+ alPrev[a.id]=S.price;a.since=Date.now();alSave();S.dirty=true;toast('Alert moved to '+fpx(a.val));try{if($('#al')&&$('#al').classList.contains('on'))alRender()}catch(_){}};
+cv.addEventListener('pointerup',alEnd,{capture:true});cv.addEventListener('pointercancel',alEnd,{capture:true});
 
 /* ---------------- drawings, tools, zoom ---------------- */
 const COL='#8ab4ff',drKey=()=>'xv_dr_'+cfg.sym;
