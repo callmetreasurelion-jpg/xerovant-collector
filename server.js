@@ -325,7 +325,7 @@ function alClock() {
         const tf = tfMin(a.tf) * 60000, b = Math.floor(now / tf) * tf;
         if (a.type === 'close') {
           if (a.bt == null) { a.bt = b; continue; }
-          if (b !== a.bt) { const rows = fp(sym, a.bt, b); a.bt = b; if (rows.length) { const c = rows[rows.length - 1][4], dl = rows.reduce((s, r) => s + r[5] - r[6], 0), v = rows.reduce((s, r) => s + r[5] + r[6], 0); msg = `🕯 ${nm(sym)} ${a.tf || ''} candle closed ${fmt(c)}\nDelta ${dl.toFixed(1)} · volume ${v.toFixed(1)}`; } }
+          if (b !== a.bt && now - b >= 2500) { const rows = fp(sym, a.bt, b); a.bt = b; if (rows.length) { const c = rows[rows.length - 1][4], dl = rows.reduce((s, r) => s + r[5] - r[6], 0), v = rows.reduce((s, r) => s + r[5] + r[6], 0); msg = `🕯 ${nm(sym)} ${a.tf || ''} candle closed ${fmt(c)}\nDelta ${dl.toFixed(1)} · volume ${v.toFixed(1)}`; } }
         } else if (a.bt !== b) {
           const rows = fp(sym, b, now + 1), dl = rows.reduce((s, r) => s + r[5] - r[6], 0);
           if (a.dir === 'dn' ? dl <= -a.val : dl >= a.val) { a.bt = b; msg = `📊 ${nm(sym)} ${a.tf || ''} bar delta ${dl.toFixed(1)}`; }
@@ -351,13 +351,13 @@ function alClock() {
     if (msg && now - a.last > 3000) { a.last = now; alertOut(a, msg); if (a.once) { l.splice(i, 1); qAlOff.run(a.chat, a.id); } }
   }
 }
-setInterval(alClock, 15000);
+setInterval(alClock, 1000);
 
 /* ---------- strategy alerts, server side: the app's own strategy code runs here (stcore.js) on fresh candles, so they reach you with the app closed ---------- */
 let STC = null; try { STC = require('./stcore.js'); } catch (e) { log('stcore not loaded', e.message); }
 const STB = new Map(), IVS = { '1m': 1, '3m': 3, '5m': 5, '15m': 15, '30m': 30, '1h': 60, '2h': 120, '4h': 240, '1d': 1440 };
-async function stBars(sym, tf) {
-  const key = sym + '|' + tf, now = Date.now(), c = STB.get(key); if (c && c.t > now - 25000) return c.p;
+async function stBars(sym, tf, bk) {
+  const key = sym + '|' + tf, now = Date.now(), c = STB.get(key); if (c && c.t > now - 25000 && (!bk || c.t >= bk)) return c.p;   // never reuse data fetched before the candle closed
   const ms = IVS[tf] * 60000, p = (async () => {
     if (symOf(sym)) {
       const k = await jget('/api/v3/klines?symbol=' + sym + '&interval=' + tf + '&limit=900');
@@ -385,17 +385,19 @@ async function stTick() {
     for (const [sym, l] of AL) for (let i = l.length - 1; i >= 0; i--) {
       const a = l[i]; if (a.type !== 'st' || !IVS[a.tf]) continue;
       const ms = IVS[a.tf] * 60000, bk = Math.floor(now / ms) * ms;
-      if (a.sbk === bk || now - bk < 6000) continue;            // once per candle, a few seconds after it closed
-      a.sbk = bk;
+      if (a.sbk === bk || now - bk < 2000) continue;            // once per candle, two seconds after it closed
+      if (a.sbkT !== bk) { a.sbkT = bk; a.sbN = 0; } if (++a.sbN > 20) { a.sbk = bk; continue; }   // give up on this candle after 20 tries
       try {
-        const bars = await stBars(sym, a.tf); if (!bars || bars.length < 80) continue;
+        const bars = await stBars(sym, a.tf, bk); if (!bars || bars.length < 80) continue;
+        if (symOf(sym) && bars[bars.length - 1].t < bk && now - bk < 45000) { STB.delete(sym + '|' + a.tf); continue; }   // exchange has not published the new candle yet: try again on the next tick
+        a.sbk = bk;
         const msg = STC.evalAlert(a, bars);
         if (msg && now - (a.last || 0) > 3000) { a.last = now; alertOut(a, '\u{1F4C8} ' + nm(sym) + ' \u00b7 ' + a.tf + '\n' + msg); }
       } catch (e) { log('stTick', a.stId, sym, e.message); }
     }
   } finally { stBusy = false; }
 }
-setInterval(stTick, 20000);
+setInterval(stTick, 3000);
 
 /* ---------- Deriv + Biquote price alerts, server side (work with the app closed) ----------
    Only the symbols that have an active price alert are watched. A closed market sends no ticks, so nothing can fire falsely at the weekend;
@@ -775,7 +777,7 @@ const server = http.createServer((req, res) => { gate.prime(req).then(() => hand
 async function main() {
   alLoad(); tgPoll().catch(e => log('tgpoll', e.message));
   server.listen(PORT, () => log('XEROVANT collector on :' + PORT, 'symbols', SYMBOLS.join(',')));
-  setInterval(() => { for (const L of Object.values(live)) { try { L.agg.bflush(Date.now()); L.agg.flush(Math.floor(Date.now() / 60000) * 60000 - 60000); } catch (e) { log('flush', e.message); } } }, 10000);
+  setInterval(() => { for (const L of Object.values(live)) { try { L.agg.bflush(Date.now()); L.agg.flush(Math.floor(Date.now() / 60000) * 60000 - 60000); } catch (e) { log('flush', e.message); } } }, 2000);
   if (!process.env.NO_LIVE) {
     startLive();
     for (const L of Object.values(live)) gapfill(L).catch(e => log('gapfill error', L.sym, e.message));
