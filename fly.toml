@@ -7,6 +7,7 @@ primary_region = "ams"
   PORT = "8080"
   DB_FILE = "/data/xerovant.db"
   SYMBOLS = "BTCUSDT,ETHUSDT"
+  HL_SYMBOLS = "xyz:GOLD,xyz:XYZ100,xyz:SILVER,xyz:EUR,xyz:JPY"
   BACKFILL_DAYS = "7"
 
 [mounts]

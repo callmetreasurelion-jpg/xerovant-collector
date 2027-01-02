@@ -14,7 +14,7 @@ const SYMBOLS = (process.env.SYMBOLS || 'BTCUSDT,ETHUSDT,SOLUSDT').toUpperCase()
 const BACKFILL_DAYS = +(process.env.BACKFILL_DAYS ?? 7);
 const ORIGINS = (process.env.ALLOW_ORIGIN || '*').split(',').map(x => x.trim().replace(/\/$/, '')).filter(Boolean);   // comma list; '*' = any site
 const corsOf = req => ORIGINS.includes('*') ? '*' : (ORIGINS.includes(String(req.headers.origin || '').replace(/\/$/, '')) ? req.headers.origin : ORIGINS[0]);
-const T0 = Date.now(), VERSION = '12.0';
+const T0 = Date.now(), VERSION = '15.0';
 const ROWS = Object.assign({ BTCUSDT: .5, ETHUSDT: .05, SOLUSDT: .01, BNBUSDT: .05, XRPUSDT: .0001, DOGEUSDT: .00001, PAXGUSDT: .1 },
   process.env.ROWS ? JSON.parse(process.env.ROWS) : {});
 const HLS = (process.env.HL_SYMBOLS ?? 'xyz:GOLD,xyz:XYZ100,xyz:SILVER,xyz:EUR,xyz:JPY').split(',').map(s => s.trim()).filter(Boolean);   // Hyperliquid HIP-3 markets (gold, Nasdaq, silver...)
@@ -33,8 +33,8 @@ CREATE TABLE IF NOT EXISTS minutes(sym TEXT, t INTEGER, o REAL,h REAL,l REAL,c R
 CREATE TABLE IF NOT EXISTS days(sym TEXT, day TEXT, PRIMARY KEY(sym,day));
 CREATE TABLE IF NOT EXISTS alerts(id TEXT, chat TEXT, sym TEXT, type TEXT, val REAL, dir TEXT, side TEXT, once INTEGER, name TEXT, created INTEGER, PRIMARY KEY(chat,id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS bigs(sym TEXT, t INTEGER, m INTEGER, p REAL, q REAL, usd REAL, tl INTEGER, PRIMARY KEY(sym,t,m)) WITHOUT ROWID;`);
-const depth = require('./depth')({ dbFile: path.join(path.dirname(DB_FILE), 'depth.db'), symbols: SYMBOLS, log, step: +process.env.DEPTH_STEP || 5, days: +process.env.DEPTH_DAYS || 7,
-  fetchSnap: async sym => { let err; for (const h of REST) { try { const r = await fetch(`${h}/api/v3/depth?symbol=${sym}&limit=5000`, { signal: AbortSignal.timeout(10000) }); if (r.ok) return await r.json(); err = new Error('HTTP ' + r.status); } catch (e) { err = e; } } throw err; } });
+const depth = require('./depth')({ dbFile: path.join(path.dirname(DB_FILE), 'depth.db'), symbols: [...new Set(SYMBOLS.concat(HLS))], log, step: +process.env.DEPTH_STEP || 5, days: +process.env.DEPTH_DAYS || 7,
+  onSample: sample => queueStreamEvent({ type: 'depth_sample', ...sample }), onBook: book => queueStreamEvent(book), fetchSnap: async sym => { let err; for (const h of REST) { try { const r = await fetch(`${h}/api/v3/depth?symbol=${sym}&limit=5000`, { signal: AbortSignal.timeout(10000) }); if (r.ok) return await r.json(); err = new Error('HTTP ' + r.status); } catch (e) { err = e; } } throw err; } });
 let gate = null;   // created after the helpers below exist
 const BIG_MIN = +(process.env.BIG_MIN_USD ?? 20000);      // store every sweep-merged trade worth at least this
 const qBigPut = db.prepare('INSERT OR REPLACE INTO bigs VALUES(?,?,?,?,?,?,?)');
@@ -629,7 +629,7 @@ function tgPoll() {
   return Promise.resolve();
 }
 const rc = new Map();
-const REQ_AUTH = process.env.REQUIRE_AUTH !== 'off', PROTECTED = /^\/api\/(fp|bigs|depth|alerts|push\/sub|push\/off|push\/test|tg\/test|tg\/say)$/;
+const REQ_AUTH = process.env.REQUIRE_AUTH !== 'off', PROTECTED = /^\/api\/(fp|bigs|depth(?:\/l2)?|alerts|push\/sub|push\/off|push\/test|tg\/test|tg\/say)$/;
 gate = require('./auth')({ db, log, googleId: process.env.GOOGLE_CLIENT_ID, secret: process.env.GATE_SECRET || process.env.AUTH_SECRET, admin: process.env.ADMIN_CHAT, origins: ORIGINS, appFile: path.join(__dirname, 'private', 'app.html'), cors: req => corsOf(req), tgSend: (c, t) => tgSend(c, t), jwksUrl: process.env.GOOGLE_JWKS_URL });   // accounts + app delivery
 function readBody(req, cb) { let b = ''; req.on('data', d => { b += d; if (b.length > 65536) req.destroy(); }); req.on('end', () => { try { cb(JSON.parse(b || '{}')); } catch { cb(null); } }); }
 function send(req, res, code, obj, ttl) {
@@ -648,11 +648,50 @@ function fp(sym, from, to) {
   return rows;
 }
 
+/* ---------- authenticated server-to-server live stream for Netlify Server ---------- */
+const STREAM_SECRET = String(process.env.STREAM_SECRET || ''), STREAM_READY = STREAM_SECRET.length >= 32;
+const streamClients = new Set(), streamPending = new Map();
+let streamTimer = null;
+function queueStreamEvent(event) {
+  if (!STREAM_SECRET || !streamClients.size) return;
+  if (event.type === 'trade') {
+    const k = event.symbol, p = streamPending.get(k) || { type: 'trade_summary', symbol: k, count: 0, volume: 0, buyVolume: 0, sellVolume: 0, last: 0, high: -Infinity, low: Infinity, t: 0 };
+    p.count++; p.volume += event.size; p.last = event.price; p.t = event.time;
+    p.high = Math.max(p.high, event.price); p.low = Math.min(p.low, event.price);
+    if (event.sellerAggressor) p.sellVolume += event.size; else p.buyVolume += event.size;
+    streamPending.set(k, p);
+  } else {
+    streamPending.set((event.type === 'book_snapshot' ? 'book:' : 'event:') + event.type + ':' + event.symbol, event);
+  }
+  if (!streamTimer) streamTimer = setTimeout(() => {
+    streamTimer = null;
+    const payload = { type: 'market_batch', time: Date.now(), updates: [...streamPending.values()].map(x => x.type === 'trade_summary' ? ({ ...x, high: Number.isFinite(x.high) ? x.high : x.last, low: Number.isFinite(x.low) ? x.low : x.last }) : x) };
+    streamPending.clear();
+    const frame = 'data: ' + JSON.stringify(payload) + '\n\n';
+    for (const res of [...streamClients]) { try { res.write(frame); } catch { streamClients.delete(res); } }
+  }, 100);
+}
+function streamKeyOk(req) {
+  const got = String(req.headers['x-xv-stream-key'] || '');
+  if (!STREAM_READY || got.length !== STREAM_SECRET.length) return false;
+  try { return crypto.timingSafeEqual(Buffer.from(got), Buffer.from(STREAM_SECRET)); } catch { return false; }
+}
+function openStream(req, res) {
+  if (streamClients.size >= 100) return send(req, res, 503, { error: 'stream capacity reached' });
+  if (!streamKeyOk(req)) return send(req, res, STREAM_READY ? 401 : 503, { error: STREAM_READY ? 'unauthorized' : 'stream not configured; set a 32+ character STREAM_SECRET' });
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no' });
+  res.write('retry: 3000\n: XEROVANT stream connected\n\n');
+  streamClients.add(res);
+  const heartbeat = setInterval(() => { try { res.write(': keepalive ' + Date.now() + '\n\n'); } catch { clearInterval(heartbeat); streamClients.delete(res); } }, 20000);
+  const close = () => { clearInterval(heartbeat); streamClients.delete(res); };
+  req.on('close', close); res.on('close', close);
+}
+
 /* ---------- hardening: per-IP rate limit, error counter, daily database backup ---------- */
 let ERRN = 0;
 process.on('unhandledRejection', e => { ERRN++; console.error('unhandledRejection', e && e.message || e); });
 process.on('uncaughtException', e => { ERRN++; console.error('uncaughtException', e && e.message || e); });
-const _aggAdd = Agg.prototype.add; Agg.prototype.add = function (...a) { this.at = Date.now(); return _aggAdd.apply(this, a); };
+const _aggAdd = Agg.prototype.add; Agg.prototype.add = function (...a) { this.at = Date.now(); const r = _aggAdd.apply(this, a); queueStreamEvent({ type: 'trade', symbol: this.sym, time: +a[0] || Date.now(), price: +a[1], size: +a[2], sellerAggressor: !!a[3] }); return r; };
 const RL = new Map();
 function rateHit(req, p) {
   if (p === '/health') return false;
@@ -663,11 +702,16 @@ function rateHit(req, p) {
 }
 function backupDb() {
   try {
-    const dir = path.dirname(DB_FILE), name = 'backup-' + new Date().toISOString().slice(0, 10) + '.db', f = path.join(dir, name);
-    if (fs.existsSync(f)) return;
-    db.exec("VACUUM INTO '" + f.replace(/'/g, "''") + "'"); log('backup written', name);
-    const old = fs.readdirSync(dir).filter(x => /^backup-\d{4}-\d{2}-\d{2}\.db$/.test(x)).sort().slice(0, -3);
-    for (const x of old) fs.unlinkSync(path.join(dir, x));
+    const dir = path.dirname(DB_FILE), day = new Date().toISOString().slice(0, 10);
+    const name = 'backup-' + day + '.db', f = path.join(dir, name);
+    if (!fs.existsSync(f)) { db.exec("VACUUM INTO '" + f.replace(/'/g, "''") + "'"); log('backup written', name); }
+    const depthName = 'backup-depth-' + day + '.db', df = path.join(dir, depthName);
+    if (!fs.existsSync(df)) depth.backup(df);
+    for (const prefix of ['backup-', 'backup-depth-']) {
+      const files = fs.readdirSync(dir).filter(x => new RegExp('^' + prefix.replace('-', '\\-') + '\\d{4}-\\d{2}-\\d{2}\\.db$').test(x)).sort();
+      const old = files.slice(0, Math.max(0, files.length - 3));
+      for (const x of old) fs.unlinkSync(path.join(dir, x));
+    }
   } catch (e) { ERRN++; log('backup failed', e.message); }
 }
 if (process.env.BACKUP !== 'off') { setTimeout(backupDb, 60000); setInterval(backupDb, 6 * 3600 * 1000); }
@@ -675,10 +719,11 @@ const handler = (req, res) => {
   const u = new URL(req.url, 'http://x');
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': corsOf(req), 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS', 'Access-Control-Max-Age': '86400' }); return res.end(); }
   if (rateHit(req, u.pathname)) return send(req, res, 429, { error: 'too many requests' });
+  if (u.pathname === '/api/stream' && req.method === 'GET') return openStream(req, res);
   if (u.pathname === '/health') {
     const now = Date.now(), lastAge = {}; for (const s of ALL) { const L = live[s]; lastAge[s] = L && L.agg && L.agg.at ? Math.round((now - L.agg.at) / 1000) : null; }
     let dbMB = null; try { dbMB = +(fs.statSync(DB_FILE).size / 1048576).toFixed(1); } catch {}
-    return send(req, res, 200, { ok: true, machine: process.env.FLY_MACHINE_ID || '', region: process.env.FLY_REGION || '', version: VERSION, uptimeSec: Math.round((now - T0) / 1000), lastTradeAgeSec: lastAge, dbMB, alerts: [...AL.values()].reduce((a, l) => a + l.length, 0), telegram: !!TG, twelvedata: !!TD_KEY, fxcmLive: fxm.on ? (fxm.conn ? 'connected' : 'connecting') : 'off', auth: gate.status(), push: qPsN.get().c, memMB: Math.round(process.memoryUsage().rss / 1048576), errors: ERRN });
+    return send(req, res, 200, { ok: true, machine: process.env.FLY_MACHINE_ID || '', region: process.env.FLY_REGION || '', version: VERSION, uptimeSec: Math.round((now - T0) / 1000), lastTradeAgeSec: lastAge, dbMB, alerts: [...AL.values()].reduce((a, l) => a + l.length, 0), telegram: !!TG, twelvedata: !!TD_KEY, fxcmLive: fxm.on ? (fxm.conn ? 'connected' : 'connecting') : 'off', auth: gate.status(), push: qPsN.get().c, memMB: Math.round(process.memoryUsage().rss / 1048576), errors: ERRN, streamClients: streamClients.size, streamEnabled: STREAM_READY, depth: depth.status() });
   }
   if (u.pathname === '/api/td/status') return send(req, res, 200, { td: !!TD_KEY, tdErr: tdSt.err, tdToday: tdSt.n, fxq: fxm.on && fxm.conn, fxqErr: fxm.err });
   if (u.pathname.startsWith('/api/fxq/')) {
@@ -710,7 +755,7 @@ const handler = (req, res) => {
     task.then(j => send(req, res, 200, j), e => send(req, res, 502, { error: 'delayed futures feed unreachable: ' + (e && e.message || 'error') })); return;
   }
   if (REQ_AUTH && PROTECTED.test(u.pathname) && !gate.userOf(req)) return gate.down(req) ? send(req, res, 503, { error: 'Sign-in check is slow right now. Retrying...', retry: true }) : send(req, res, 401, { error: 'Sign in to use this feature', auth: true });   // before the response cache
-  if (REQ_AUTH && gate.plansOn && /^\/api\/(fp|bigs|depth)$/.test(u.pathname) && !gate.isPro(gate.userOf(req))) return send(req, res, 402, { error: 'Pro plan required', pro: true });
+  if (REQ_AUTH && gate.plansOn && /^\/api\/(fp|bigs|depth(?:\/l2)?)$/.test(u.pathname) && !gate.isPro(gate.userOf(req))) return send(req, res, 402, { error: 'Pro plan required', pro: true });
   if (req.method === 'GET' && (u.pathname === '/api/fp' || u.pathname === '/api/bigs')) { const c = rc.get(req.url); if (c && c.exp > Date.now() && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { res.writeHead(200, c.h); return res.end(c.z); } }
   if (u.pathname === '/api/tg') { let na = 0; for (const l of AL.values()) na += l.length; return send(req, res, 200, { enabled: !!TG, bot: tgUser, push: true, lastOk: tgInfo.lastOk, lastErr: tgInfo.lastErr, errAt: tgInfo.errAt, alerts: na, devices: qPsN.get().c, now: Date.now() }); }
   if (u.pathname === '/api/push/key') return send(req, res, 200, { key: VAPID.pub });
@@ -762,9 +807,18 @@ const handler = (req, res) => {
   }
   if (gate.handle(req, res, u, (code, obj) => send(req, res, code, obj))) return;
   if (u.pathname === '/api/depth/status') return send(req, res, 200, depth.status());
+  if (u.pathname === '/api/depth/l2') {
+    const sym = symOf(u.searchParams.get('symbol'));
+    if (!sym || !ALL.includes(sym)) return send(req, res, 404, { error: 'no depth recorded for this symbol', tracked: ALL });
+    const to = Math.min(+u.searchParams.get('to') || Date.now() + 60000, Date.now() + 60000);
+    const from = Math.max(+u.searchParams.get('from') || to - 3600000, to - 3 * 86400000);
+    let step = Math.max(5000, +u.searchParams.get('step') || 5000); step = Math.max(step, Math.ceil((to - from) / 2000 / 5000) * 5000);
+    const q = depth.querySides(sym, from, to, step);
+    return send(req, res, 200, { symbol: sym, from, to, step: q.step, bk: q.bk, n: depth.N, qk: depth.QK, qb: depth.QB, rows: q.rows }, 0);
+  }
   if (u.pathname === '/api/depth') {
     const sym = symOf(u.searchParams.get('symbol'));
-    if (!sym || !SYMBOLS.includes(sym)) return send(req, res, 404, { error: 'no depth recorded for this symbol', tracked: SYMBOLS });
+    if (!sym || !ALL.includes(sym)) return send(req, res, 404, { error: 'no depth recorded for this symbol', tracked: ALL });
     const to = Math.min(+u.searchParams.get('to') || Date.now() + 60000, Date.now() + 60000);
     const from = Math.max(+u.searchParams.get('from') || to - 3600000, to - 3 * 86400000);
     let step = Math.max(5000, +u.searchParams.get('step') || 5000); step = Math.max(step, Math.ceil((to - from) / 2000 / 5000) * 5000);
@@ -774,6 +828,16 @@ const handler = (req, res) => {
   send(req, res, 404, { error: 'not found' });
 };
 const server = http.createServer((req, res) => { gate.prime(req).then(() => handler(req, res), () => handler(req, res)); });   // Supabase tokens are checked before routing
+let shuttingDown = false;
+function shutdown(signal) {
+  if (shuttingDown) return; shuttingDown = true; log('shutdown requested', signal);
+  for (const res of [...streamClients]) { try { res.end(); } catch {} }
+  streamClients.clear();
+  server.close(() => { try { depth.close(); } catch {} try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {} try { db.close(); } catch {} });
+  const force = setTimeout(() => process.exit(0), 4000); force.unref();
+}
+process.once('SIGTERM', () => shutdown('SIGTERM'));
+process.once('SIGINT', () => shutdown('SIGINT'));
 
 /* ---------- boot ---------- */
 async function main() {

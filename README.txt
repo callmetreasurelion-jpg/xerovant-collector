@@ -76,7 +76,7 @@ and saves a compact snapshot every 5 seconds into depth.db (same /data volume). 
   DEPTH=off         turn it off
   DEPTH_DAYS=7      how many days to keep
   DEPTH_STEP=5      seconds between snapshots
-Endpoints: /api/depth/status (what is recorded), /api/depth?symbol=BTCUSDT&from=&to=&step=
+Endpoints: /api/depth/status (what is recorded), /api/depth?symbol=BTCUSDT&from=&to=&step= (legacy combined heatmap), /api/depth/l2?symbol=xyz:GOLD&from=&to=&step= (bid/ask-separated heatmap)
 The heatmap in the chart only shows data that was actually recorded. Nothing is simulated.
 Check recording: open https://xerovant-collector.fly.dev/api/depth/status  ("live": true and "rows" growing).
 
@@ -142,3 +142,35 @@ v14 notes
 - Sign-in provider hiccups now answer 503 (retry) instead of 401 (logged out).
 - New free delayed futures feed: GET /api/yf/<SYMBOL>=F and /api/yf/<SYMBOL>=F/ohlc?interval=&limit=&end= (Yahoo data, about 10-15 minutes behind, cached).
 - FXCM free history: GET /api/fxcm/<PAIR>/ohlc?interval=&limit=&end= (21 forex pairs, UTC, from candledata.fxcorporate.com). Personal-use licence; returns an empty list if FXCM has no file for that week.
+
+
+---- v15: REAL HYPERLIQUID DEPTH + OPTIONAL NETLIFY LIVE GATEWAY ----
+
+HYPERLIQUID L2 DEPTH
+- depth.db now records the real Hyperliquid l2Book stream for HL_SYMBOLS as well as Binance depth streams for SYMBOLS.
+- The recorder replaces the full HL bid/ask snapshot on each l2Book update (it does not incorrectly apply Binance sequence-number rules).
+- /api/depth?symbol=xyz:GOLD and /api/depth?symbol=xyz:XYZ100 return the legacy combined heatmap; /api/depth/l2 returns separate bid and ask heatmap arrays for both Binance and Hyperliquid symbols.
+- /api/depth/status reports each symbol's source, live status and last update time.
+- Historical HL depth begins only after this version is deployed; Hyperliquid does not provide a historical L2 order-book archive through this collector.
+- The existing /data/depth.db is preserved. The daily backup routine now also creates backup-depth-YYYY-MM-DD.db.
+
+OPTIONAL NETLIFY SERVER LIVE GATEWAY
+The Fly collector remains the market-data source of truth. It exposes an authenticated, server-to-server SSE feed at /api/stream. The Netlify Server project consumes this feed and fans compact market batches out to terminal clients over WebSockets.
+The stream contains aggregated trade summaries and depth-sample timestamps only; it does not expose account records, authentication tokens, order execution, or private alerts.
+
+Configure the SAME random secret in both platforms (never commit it):
+  openssl rand -hex 32
+  fly secrets set STREAM_SECRET=<same-random-secret> -a xerovant-collector
+  fly secrets set LIVE_GATEWAY_URL=wss://YOUR-SITE.netlify.app/api/live -a xerovant-collector
+  Netlify site environment:
+    XV_COLLECTOR_URL=https://xerovant-collector.fly.dev
+    XV_STREAM_SECRET=<same-random-secret>
+
+Netlify Server requires Early Access to be enabled for the site, Node.js 24+, and the @netlify/server package. Deploy the site repository normally after setting the environment variables. The gateway is optional: if its secrets are absent, the original Fly APIs and direct exchange feeds continue to work unchanged.
+The terminal exposes compact updates as window 'xv:market' CustomEvents and posts XEROVANT_MARKET_BATCH messages to its chart iframes. Existing direct exchange chart feeds remain unchanged; this is an additive shared data channel.
+
+IMPORTANT
+- Netlify Server is a live fan-out gateway, not a replacement for the Fly collector.
+- The collector's SQLite databases remain on the Fly persistent /data volume. No SQLite files are stored on Netlify Server.
+- Early Access servers can scale to one instance on Free/Personal plans or up to three on eligible plans. Each instance has its own memory and upstream stream connection; no correctness depends on shared in-memory state.
+- If Netlify Server is unavailable or the gateway is not configured, XEROVANT continues using its existing Fly APIs and browser exchange feeds.

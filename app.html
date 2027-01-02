@@ -4809,15 +4809,18 @@ document.addEventListener('click',e=>{const t=e.target;if(!t.closest||!t.closest
   domIce:{t:'num',k:'domIce',l:'DOM · iceberg suspect minimum (USD)',min:5000,max:2000000,step:5000},domWallX:{t:'num',k:'domWallX',l:'DOM · wall = × the median level size',min:1.5,max:10,step:.5}});
  TNAME.hm='Heatmap';TABS2.hm=['#General','hm','hmInt','hmMin','hmOp','hmPal','hmWall','#DOM panel','domIce','domWallX'];TABON.hm='hm'}
 const HM={sym:'',step:0,from:0,to:0,rows:new Map(),bk:0,cv:null,geo:null,st:'idle',msg:'',busy:false,last:0,tail:0,first:0,v97:0,qk:11,qb:50,key:''};
-const hmOK=()=>/USDT$/.test(cfg.sym)&&!isFX(cfg.sym)&&!isHL(cfg.sym)&&!isDV(cfg.sym)&&!isBQ(cfg.sym);
+const hmOK=()=>((/USDT$/.test(cfg.sym)&&!isFX(cfg.sym)&&!isDV(cfg.sym)&&!isBQ(cfg.sym))||isHL(cfg.sym));
 const hmBase=()=>(((typeof window!=='undefined'&&window.XV_SERVER)||SRV_DEFAULT)+'').trim().replace(/\/+$/,'');
 function hmReset(){HM.sym=cfg.sym;HM.rows=new Map();HM.cv=null;HM.geo=null;HM.st='idle';HM.msg='';HM.from=HM.to=0;HM.step=0;HM.first=0}
 async function hmFetch(from,to,step,merge){
  if(HM.busy)return;HM.busy=true;const sym=cfg.sym;
- try{const r=await fetch(`${hmBase()}/api/depth?symbol=${encodeURIComponent(sym)}&from=${Math.floor(from)}&to=${Math.floor(to)}&step=${step}`,{cache:'no-store'});
+ try{const r=await fetch(`${hmBase()}/api/depth/l2?symbol=${encodeURIComponent(sym)}&from=${Math.floor(from)}&to=${Math.floor(to)}&step=${step}`,{cache:'no-store'});
   if(sym!==cfg.sym)return;if(r.status===404){HM.st='untracked';return}if(!r.ok)throw new Error('HTTP '+r.status);
   const j=await r.json();if(sym!==cfg.sym)return;HM.step=j.step;HM.bk=j.bk;HM.qk=j.qk;HM.qb=j.qb;if(!merge)HM.rows=new Map();
-  for(const[t,lo,b]of j.rows)HM.rows.set(t,{lo,b});
+  for(const[t,lo,b,a]of j.rows)HM.rows.set(t,{lo,b,a});
+  /* Preserve pre-upgrade depth history. Legacy snapshots are real but do not contain side separation,
+     so render them with the neutral palette rather than inventing bid/ask attribution. */
+  try{const old=await fetch(`${hmBase()}/api/depth?symbol=${encodeURIComponent(sym)}&from=${Math.floor(from)}&to=${Math.floor(to)}&step=${step}`,{cache:'no-store'});if(old.ok){const q=await old.json();for(const[t,lo,b]of q.rows)if(!HM.rows.has(t))HM.rows.set(t,{lo,b,a:null,legacy:true})}}catch{}
   if(!merge){HM.from=j.from;HM.to=j.to}else HM.to=Math.max(HM.to,j.to);
   HM.st=HM.rows.size?'ok':'empty';hmBuild();S.dirty=true}
  catch(e){HM.st='err';HM.msg=String(e.message||e).slice(0,60)}finally{HM.busy=false;HM.last=Date.now()}}
@@ -4827,17 +4830,18 @@ function hmLut(){const p=cfg.hmPal||'heat',st={heat:[[0,10,20,90],[.25,30,90,210
 function hmBuild(){
  const T=[...HM.rows.keys()].sort((a,b)=>a-b);if(!T.length){HM.cv=null;return}
  const st=HM.step,t0=T[0],W=Math.min(4000,Math.floor((T[T.length-1]-t0)/st)+1);let gl=1e18,gh=-1e18;const dec=new Map();
- for(const t of T){const r=HM.rows.get(t),b=hmDecode(r.b);dec.set(t,b);gl=Math.min(gl,r.lo);gh=Math.max(gh,r.lo+b.length-1)}
+ for(const t of T){const r=HM.rows.get(t),b=hmDecode(r.b),a=r.a?hmDecode(r.a):new Uint8Array(b.length);dec.set(t,{b,a,legacy:!!r.legacy});gl=Math.min(gl,r.lo);gh=Math.max(gh,r.lo+Math.max(b.length,a.length)-1)}
  if(gh-gl+1>6000)gl=gh-5999;const H=gh-gl+1,vs=[];
- for(const[t,b]of dec){for(let i=0;i<b.length;i+=3)if(b[i])vs.push(b[i])}vs.sort((a,b)=>a-b);HM.v97=vs[Math.floor(vs.length*.97)]||1;
+ for(const[t,sides]of dec){for(let i=0;i<Math.max(sides.b.length,sides.a.length);i+=3){if(sides.b[i])vs.push(sides.b[i]);if(sides.a[i])vs.push(sides.a[i])}}vs.sort((a,b)=>a-b);HM.v97=vs[Math.floor(vs.length*.97)]||1;
  const L=hmLut(),cv=HM.cv&&HM.cv.width===W&&HM.cv.height===H?HM.cv:document.createElement('canvas');cv.width=W;cv.height=H;const x=cv.getContext('2d'),im=x.createImageData(W,H),d=im.data;
- for(const[t,b]of dec){const col=Math.floor((t-t0)/st);if(col<0||col>=W)continue;const lo=HM.rows.get(t).lo;for(let i=0;i<b.length;i++){const v=b[i];if(!v||!L[v*4+3])continue;const gy=H-1-(lo+i-gl);if(gy<0||gy>=H)continue;const o=(gy*W+col)*4;d[o]=L[v*4];d[o+1]=L[v*4+1];d[o+2]=L[v*4+2];d[o+3]=L[v*4+3]}}
+ for(const[t,sides]of dec){const col=Math.floor((t-t0)/st);if(col<0||col>=W)continue;const lo=HM.rows.get(t).lo;for(let i=0;i<Math.max(sides.b.length,sides.a.length);i++){const bv=sides.b[i]||0,av=sides.a[i]||0,v=Math.max(bv,av);if(!v||!L[v*4+3])continue;const gy=H-1-(lo+i-gl);if(gy<0||gy>=H)continue;const o=(gy*W+col)*4,alpha=L[v*4+3];if(sides.legacy){d[o]=L[v*4];d[o+1]=L[v*4+1];d[o+2]=L[v*4+2]}else if(bv&&av){d[o]=Math.round((L[v*4]+255)/2);d[o+1]=Math.round((L[v*4+1]+220)/2);d[o+2]=Math.round((L[v*4+2]+255)/2)}else if(bv){d[o]=Math.round(L[v*4]*.25);d[o+1]=Math.round(L[v*4+1]*.65+75);d[o+2]=255}else{d[o]=255;d[o+1]=Math.round(L[v*4+1]*.55+35);d[o+2]=Math.round(L[v*4+2]*.25)}d[o+3]=alpha}}
  x.putImageData(im,0,0);HM.cv=cv;HM.geo={t0,st,W,H,gl,gh,dec,last:T[T.length-1]};HM.key=(cfg.hmPal||'')+cfg.hmInt+'|'+cfg.hmMin+'|'+cfg.hmOp}
+
 function hmUsd(v){return HM.qb*(Math.pow(2,v/HM.qk)-1)}
 function drawHeatmap(c,G,xT,y,i0,i1){
  const B=S.bars;if(!B[i0]||!B[i1])return;c.font='600 9px '+MONO;c.textAlign='left';c.textBaseline='top';const ly=G.pT+40+(cfg.heat?13:0);
  const say=(t,col)=>{c.fillStyle=col||'rgba(140,160,200,.8)';c.fillText(t,8,ly)};
- if(!hmOK()){say('LIQUIDITY HEATMAP · crypto pairs only (needs the collector\u2019s recorded depth)','#ffb347');return}
+ if(!hmOK()){say('LIQUIDITY HEATMAP · supported recorded markets only','#ffb347');return}
  if(S.srvSt==='off'||cfg.srvOn===false){say('LIQUIDITY HEATMAP · turn on the collector in Settings','#ffb347');return}
  if(HM.sym!==cfg.sym)hmReset();
  const tf=TF[cfg.tf]||6e4,t0=B[i0].t,t1=B[i1].t+tf,now=Date.now(),span=Math.max(t1-t0,6e5),want=Math.max(5000,Math.ceil(span/1400/5000)*5000);
@@ -4853,7 +4857,7 @@ function drawHeatmap(c,G,xT,y,i0,i1){
  c.save();if(S.rp!=null){const lb=B[B.length-1];c.beginPath();c.rect(0,G.pT,Math.max(0,xT(lb.t+tf)),G.pB-G.pT);c.clip()}
  c.imageSmoothingEnabled=false;c.drawImage(HM.cv,0,0,g.W,g.H,x0,yT,x1-x0,yB-yT);c.restore();
  /* walls on the price scale: biggest resting levels in the newest snapshot */
- if(cfg.hmWall!==false){const b=g.dec.get(g.last);if(b){const lo=HM.rows.get(g.last).lo,w=[];for(let i=0;i<b.length;i++)if(b[i]>=Math.max(HM.v97,20))w.push([b[i],lo+i]);w.sort((p,q)=>q[0]-p[0]);const sel=[];for(const q of w){if(sel.length>=3)break;if(sel.some(s=>Math.abs(s[1]-q[1])*HM.bk<HM.bk*6))continue;sel.push(q)}
+ if(cfg.hmWall!==false){const sides=g.dec.get(g.last);if(sides){const lo=HM.rows.get(g.last).lo,w=[];for(let i=0;i<Math.max(sides.b.length,sides.a.length);i++){const v=Math.max(sides.b[i]||0,sides.a[i]||0);if(v>=Math.max(HM.v97,20))w.push([v,lo+i])}w.sort((p,q)=>q[0]-p[0]);const sel=[];for(const q of w){if(sel.length>=3)break;if(sel.some(s=>Math.abs(s[1]-q[1])*HM.bk<HM.bk*6))continue;sel.push(q)}
   for(const[v,gi]of sel){const yy=y(gi*HM.bk),p=gi*HM.bk;if(yy<G.pT+8||yy>G.pB-8)continue;const u=hmUsd(v),tx='$'+fq(u);c.fillStyle='rgba(8,11,20,.85)';const w2=c.measureText(tx).width+10;c.fillRect(G.pX1-w2-4,yy-7,w2,14);c.strokeStyle='rgba(255,194,74,.6)';c.strokeRect(G.pX1-w2-3.5,yy-6.5,w2-1,13);c.fillStyle='#ffc24a';c.textBaseline='middle';c.fillText(tx,G.pX1-w2+1,yy+.5);c.textBaseline='top'}}}
  const age=Math.max(0,Math.round((now-g.last)/1000));say('LIQUIDITY HEATMAP · recorded depth · '+(g.st/1000)+'s columns'+(age>60?' · last data '+age+'s ago':''))}
 /* ---- DOM panel: real book + walls, stacking / pulling, possible icebergs ---- */
@@ -5937,6 +5941,16 @@ new ResizeObserver(resize).observe(cv.parentElement);
 loadDr();buildChrome();resize();S.barW=defBW();startFeed();loop();setInterval(refreshUI,250);setInterval(()=>{if(cfg.cd)S.dirty=true},1000);
 })();
 <\/script>
+
+<script>
+/* Receive the optional shared market stream from the XEROVANT terminal shell. */
+window.addEventListener('message',function(ev){
+  const m=ev.data;
+  if(!m||m.type!=='XEROVANT_MARKET_BATCH'||!m.data)return;
+  window.XV_SHARED_MARKET=m.data;
+  window.dispatchEvent(new CustomEvent('xv:market',{detail:m.data}));
+});
+</script>
 </body>
 </html>
 </script>
@@ -6045,5 +6059,42 @@ try{if('serviceWorker'in navigator)addEventListener('load',()=>setTimeout(()=>na
  apply();
 })();
 </script>
+
+<script>
+/* XEROVANT optional Netlify live gateway. The exchange WebSocket feeds remain the chart's source of truth.
+   This shared stream is additive and exposes compact server-side market batches to future terminal modules. */
+(function(){
+  const endpoint = String(window.XV_LIVE_GATEWAY || '').trim();
+  if (!/^wss:\/\//i.test(endpoint)) return;
+  let socket = null, retry = 1000, retryTimer = 0, closedForHidden = false;
+  const emit = data => {
+    window.dispatchEvent(new CustomEvent('xv:market', { detail: data }));
+    try {
+      document.querySelectorAll('iframe').forEach(frame => {
+        try { frame.contentWindow && frame.contentWindow.postMessage({ type: 'XEROVANT_MARKET_BATCH', data }, '*'); } catch {}
+      });
+    } catch {}
+  };
+  function connect(){
+    if (document.hidden || closedForHidden || socket) return;
+    try { socket = new WebSocket(endpoint); } catch { schedule(); return; }
+    socket.onopen = () => { retry = 1000; emit({ type:'gateway', status:'connected', at:Date.now() }); };
+    socket.onmessage = ev => {
+      if (typeof ev.data !== 'string' || ev.data.length > 256000) return;
+      try { const data = JSON.parse(ev.data); if (data && (data.type === 'market_batch' || data.type === 'gateway')) emit(data); } catch {}
+    };
+    socket.onerror = () => { try { socket.close(); } catch {} };
+    socket.onclose = () => { socket = null; emit({ type:'gateway', status:'disconnected', at:Date.now() }); schedule(); };
+  }
+  function schedule(){ if (document.hidden || closedForHidden || retryTimer) return; retryTimer = setTimeout(() => { retryTimer = 0; connect(); }, retry); retry = Math.min(15000, retry * 1.7); }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { closedForHidden = true; clearTimeout(retryTimer); retryTimer = 0; if (socket) { try { socket.close(1000, 'tab hidden'); } catch {} socket = null; } }
+    else { closedForHidden = false; retry = 1000; connect(); }
+  });
+  window.XV_LIVE = { get connected(){ return !!socket && socket.readyState === WebSocket.OPEN; }, reconnect: connect };
+  connect();
+})();
+</script>
+
 </body>
 </html>

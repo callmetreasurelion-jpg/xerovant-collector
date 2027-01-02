@@ -136,7 +136,10 @@ CREATE INDEX IF NOT EXISTS sess_uid ON sessions(uid);`);
     if (!html) load(); if (!html) return json(503, { error: 'App not installed on the server' });
     const us = userOf(req), lic = crypto.createHmac('sha256', o.secret || 'xv').update((us ? 'u' + us.id : 'g' + ip) + new Date().toISOString().slice(0, 10)).digest('hex').slice(0, 16);
     const mark = `<meta name="xv-licence" content="${lic}"><!-- XEROVANT terminal. Licensed use only. (c) XEROVANT. Copying or reselling is prohibited. Licence ${lic} -->`;
-    const out = html.replace(/<head>/i, '<head>' + mark);
+    const gateway = String(process.env.LIVE_GATEWAY_URL || '').trim();
+    const safeGateway = /^wss:\/\/[a-z0-9.-]+(?::\d+)?\/api\/live$/i.test(gateway) ? gateway : '';
+    const liveConfig = '<script>window.XV_LIVE_GATEWAY=' + JSON.stringify(safeGateway) + ';</script>';
+    const out = html.replace(/<head>/i, '<head>' + mark + liveConfig);
     const h = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': o.cors(req), 'Vary': 'Origin, Accept-Encoding, Authorization', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' };
     if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) { h['Content-Encoding'] = 'gzip'; res.writeHead(200, h); res.end(zlib.gzipSync(out, { level: 5 })); } else { res.writeHead(200, h); res.end(out); }
   }
